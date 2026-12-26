@@ -1,0 +1,88 @@
+#include "gate.h"
+
+#include <algorithm>
+
+#include "aws.h"
+#include "database.h"
+#include "json.h"
+
+using database::get_number;
+using database::get_text;
+using database::k_second_ns;
+using database::now;
+using database::set_number;
+using database::set_text;
+
+namespace gate {
+
+namespace {
+const int64_t k_first_wait_ns = 60 * k_second_ns;
+const int64_t k_longest_wait_ns = 3600 * k_second_ns;
+
+void wait_longer() {
+  const int64_t wait = std::clamp(2 * get_number("gate.wait_ns"),
+                                  k_first_wait_ns, k_longest_wait_ns);
+  set_number("gate.wait_ns", wait);
+  set_number("gate.ask_ns", now() + wait);
+}
+} // namespace
+
+void stop(const std::string &why) { set_text("gate.stopped", why); }
+std::string stopped() { return get_text("gate.stopped"); }
+
+void close(const std::string &why) {
+  if (!closed().empty()) return;
+  set_text("gate.closed", why);
+  set_number("gate.wait_ns", 0);
+  wait_longer();
+  database::log("sending waits: " + why);
+}
+
+std::string closed() { return get_text("gate.closed"); }
+
+void open() {
+  if (closed().empty()) return;
+  set_text("gate.closed", "");
+  database::log("sending goes on");
+}
+
+bool ask_due() {
+  return !closed().empty() && now() >= get_number("gate.ask_ns");
+}
+
+IC_Task<std::string> ask(std::string key_id) {
+  // Before the call, so that nobody else asks meanwhile
+  if (key_id.empty()) wait_longer();
+  aws::Request request;
+  request.service = "ses";
+  request.path = "/v2/email/account";
+  request.key_id = key_id;
+  const aws::Answer answer = co_await aws::call(std::move(request));
+
+  if (answer.kind == aws::Answer::Kind::NotMade)
+    co_return "there is no key, or too few cycles for a call";
+  if (answer.kind == aws::Answer::Kind::Unclear)
+    co_return "Amazon gives no clear answer";
+  if (answer.status != 200)
+    co_return "Amazon refuses our key: HTTP " + std::to_string(answer.status) +
+        " " + answer.error;
+  const json::Value body = json::parse(answer.body).value_or(json::Value{});
+  if (body["SendingEnabled"].kind != json::Value::Kind::Bool)
+    co_return "Amazon gives no clear answer";
+  const double quota = body["SendQuota"]["Max24HourSend"].number;
+  set_number("account.quota",
+             static_cast<int64_t>(std::clamp(quota, 0.0, 1e12)));
+  set_number("account.sandbox", body["ProductionAccessEnabled"].yes ? 0 : 1);
+  const std::string review = body["EnforcementStatus"].text;
+  set_text("account.review",
+           review == "HEALTHY" || review == "PROBATION" || review == "SHUTDOWN"
+               ? review
+               : "");
+  set_number("account.asked_ns", now());
+  if (!body["SendingEnabled"].yes || review == "SHUTDOWN")
+    co_return "Amazon has stopped our account";
+  if (key_id.empty()) open();
+  co_return "";
+}
+
+} // namespace gate

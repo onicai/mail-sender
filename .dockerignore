@@ -1,0 +1,13 @@
+.git
+.icp
+_handoff
+.icp-identity
+.env
+.env.*
+build
+build-library
+build-library-native
+build-native
+out
+**/._*
+**/.DS_Store

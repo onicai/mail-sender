@@ -1,0 +1,134 @@
+"""Mail through a pretend Amazon, with real HTTPS outcalls of a local replica.
+
+$ make build-test
+$ icp network start -d
+$ make test-canister TEST_IDENTITY=<a test identity>
+
+Reinstalls the mail-sender-test canister.
+"""
+
+# pylint: disable=missing-function-docstring, redefined-outer-name, unused-argument
+
+import threading
+import time
+from typing import Iterator, List
+
+import pytest
+
+from .fake_amazon import KEY_ID, SECRET, FakeAmazon
+from .support import CANISTER, DOMAIN, call, icp, mail, number, summary
+
+
+@pytest.fixture(scope="module")
+def server() -> Iterator[FakeAmazon]:
+    fake = FakeAmazon()
+    yield fake
+    fake.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def canister(server: FakeAmazon, network: str, identity: str) -> None:
+    icp("deploy", CANISTER, "--mode", "reinstall", "--yes", identity=identity)
+    icp("canister", "top-up", "--amount", "20t", CANISTER, identity=identity)
+    # A mail server is a canister; here the test's own identity stands in
+    me = icp("identity", "principal", identity=identity).strip()
+    call("dev_server", f'("{server.url}")')
+    call(
+        "set_customer", f'(principal "{me}", record {{ trusted = true; per_day = 0 }})'
+    )
+    call("dev_domain", f'(principal "{me}", "{DOMAIN}", "ready")')
+    hand_in = (
+        f'(record {{ access_key_id = "{KEY_ID}"; secret_access_key = "{SECRET}" }})'
+    )
+    assert "works and is in use" in call("set_key", hand_in), server.problems
+
+
+@pytest.fixture(autouse=True)
+def fresh(server: FakeAmazon, canister: None) -> None:
+    server.mode = "sent"
+    server.mails.clear()
+    assert "in use" in call("test_key", f'("{KEY_ID}")')
+
+
+def test__a_mail_goes_out_once(server: FakeAmazon) -> None:
+    assert "sent" in call("relaySend", mail("once"))
+    assert "sent" in call("relaySend", mail("once"))
+    assert len(server.mails) == 1, server.requests
+    sent = server.mails[0]
+    assert sent["FromEmailAddress"] == f"alice@{DOMAIN}"
+    assert sent["Destination"]["ToAddresses"] == ["bob@there.example"]
+    assert sent["Content"]["Simple"]["Subject"]["Data"] == "Grüße"
+    assert not server.problems
+
+
+def test__a_refused_mail_is_rejected(server: FakeAmazon) -> None:
+    server.mode = "refused"
+    reply = call("relaySend", mail("refused"))
+    assert "rejected" in reply and "Bad file for (address)" in reply
+
+
+def test__a_busy_amazon_is_later(server: FakeAmazon) -> None:
+    server.mode = "busy"
+    assert "later" in call("relaySend", mail("busy"))
+    server.mode = "sent"
+    assert "sent" in call("relaySend", mail("busy"))
+
+
+@pytest.mark.parametrize("mode", ["broken", "silent"])
+def test__without_a_clear_answer_it_is_never_sent_again(
+    server: FakeAmazon, mode: str
+) -> None:
+    server.mode = mode
+    assert "sending" in call("relaySend", mail(mode))
+    reached = len(server.mails)
+    # The network's own code can repeat a request whose connection broke
+    assert reached >= 1
+    summary(f"A mail to an Amazon that is {mode} reached it {reached} time(s)")
+    assert "later" in call("relaySend", mail())
+    server.mode = "sent"
+    assert "in use" in call("test_key", f'("{KEY_ID}")')
+    assert "sending" in call("relaySend", mail(mode))
+    assert len(server.mails) == reached
+
+
+def test__two_calls_at_once_send_one_mail(server: FakeAmazon) -> None:
+    server.mode = "slow"
+    replies: List[str] = []
+    calls = [
+        threading.Thread(target=lambda: replies.append(call("relaySend", mail("two"))))
+        for _ in range(2)
+    ]
+    for one in calls:
+        one.start()
+        time.sleep(1)
+    for one in calls:
+        one.join()
+    assert len(server.mails) == 1
+    assert sorted("sending" in reply for reply in replies) == [False, True], replies
+
+
+def test__what_a_mail_costs(server: FakeAmazon) -> None:
+    def cycles() -> int:
+        return number(call("status"), "cycles")
+
+    sizes = [("1 KB", "x" * 1_000, ""), ("75 KB", "", "YWJj" * 18_750)]
+    for name, html, attachment in sizes:
+        before = cycles()
+        for _ in range(5):
+            assert "sent" in call("relaySend", mail(html=html, attachment=attachment))
+        cost = (before - cycles()) / 5
+        summary(f"A mail of {name} costs {cost / 1e6:.0f} million cycles")
+        assert cost < 1_000_000_000
+
+
+def test__an_upgrade_keeps_the_key_and_the_results(
+    server: FakeAmazon, identity: str
+) -> None:
+    assert "sent" in call("relaySend", mail("kept"))
+    icp("canister", "stop", CANISTER, identity=identity)
+    icp("deploy", CANISTER, "--mode", "upgrade", "--yes", identity=identity)
+    icp("canister", "start", CANISTER, identity=identity)
+    call("dev_server", f'("{server.url}")')
+    assert "sent" in call("relaySend", mail("kept"))
+    assert len(server.mails) == 1
+    assert "sent" in call("relaySend", mail())
