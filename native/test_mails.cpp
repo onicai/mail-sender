@@ -336,26 +336,28 @@ void test_limits() {
     const std::string test = "the limit of the first days, and the later one";
     CALL(test, set_customer, by_hand + "false; per_day = 0 })");
     limit_is(test, "100");
-    CALL(test, dev_clock, "(1_209_660)"); // 14 days and a minute
-    limit_is(test, "500");
-    CALL(test, dev_clock, "(0)");
-    CALL(test, set_customer, by_hand + "true; per_day = 0 })");
-    limit_is(test, "500");
-    CALL(test, set_customer, by_hand + "true; per_day = 77 })");
-    limit_is(test, "77");
-  }
-  {
-    const std::string test = "the limit can follow the number of people";
-    CALL(test, set_customer, by_hand + "false; per_day = 0 })");
-    set(test, "first_per_person=20;first_most=500;per_person=30;most=1500;"
-              "base=100;");
     people(test, 10);
     limit_is(test, "300");
     people(test, 1'000'000'000);
     limit_is(test, "500");
-    CALL(test, dev_clock, "(1_209_660)");
-    limit_is(test, "1_500");
+    people(test, 10);
+    CALL(test, dev_clock, "(1_209_660)"); // 14 days and a minute
+    limit_is(test, "400");
     CALL(test, dev_clock, "(0)");
+    CALL(test, set_customer, by_hand + "true; per_day = 0 })");
+    limit_is(test, "400");
+    people(test, 1'000);
+    limit_is(test, "1_500");
+    CALL(test, set_customer, by_hand + "true; per_day = 77 })");
+    limit_is(test, "77");
+  }
+  {
+    const std::string test = "the numbers of the limit are settings";
+    CALL(test, set_customer, by_hand + "false; per_day = 0 })");
+    set(test, "first_base=5;first_per_person=2;first_most=500;");
+    people(test, 10);
+    limit_is(test, "25");
+    set(test, "first_base=100;first_per_person=20;");
   }
   {
     const std::string test = "a mail over the limit waits a day at most";
@@ -393,12 +395,12 @@ void test_limits() {
     CALL(test, set_customer, by_hand + "true; per_day = 1_000 })");
     amazon_says(400, "{}", "MailFromDomainNotVerifiedException");
     const Mail mail = numbered();
-    for (int i = 0; i < 200; ++i)
+    for (int i = 0; i < 50; ++i)
       expect(test, send(test, mail), "does not know the domain");
     sent_ok();
     expect(test, send(test, mail), "did not take too many");
     check(test, !asked_amazon(), "it went to Amazon");
-    CALL(test, dev_clock, "(273_000)"); // the next day
+    CALL(test, dev_clock, "(190_200)"); // an hour later
     expect(test, send(test, mail), "variant { sent }");
     CALL(test, set_customer, by_hand + "true; per_day = 60 })");
   }

@@ -54,6 +54,16 @@ void test_keys(MockIC &) {
     expect_not(test, request, SECRET);
   }
   {
+    const std::string test = "another region has another quota";
+    const std::string here = CALL(test, get_settings, "()");
+    std::string there = here;
+    there.replace(there.find("us-east-2"), 9, "eu-west-1");
+    CALL(test, set_settings, there);
+    expect(test, CALL(test, status, "()"), "limit_today = 5_000");
+    CALL(test, set_settings, here);
+    expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"), "is in use");
+  }
+  {
     const std::string test = "a try that fails says that the key stays in use";
     amazon_is_silent();
     const std::string reply = CALL(test, test_key, "(\"" + KEY_ID + "\")");

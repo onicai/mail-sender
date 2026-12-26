@@ -205,8 +205,11 @@ void set_settings() {
   ic_api.from_wire(settings_reader(s));
   const bool other_region = s.region != settings::get().region;
   refuse(settings::set(s));
-  // What Amazon allows us is another number there: no mail before it is asked
-  if (other_region) gate::close("Amazon was not asked yet in " + s.region);
+  if (other_region) {
+    // What Amazon allows us is another number there: no mail before it is asked
+    database::set_number("account.quota", 0);
+    gate::close("Amazon was not asked yet in " + s.region);
+  }
   database::log("new settings");
   ic_api.to_wire();
 }

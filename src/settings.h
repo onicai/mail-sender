@@ -17,11 +17,11 @@ struct Settings {
   // The first three numbers hold for the first_days days of a customer.
   uint64_t first_days{14};
   uint64_t first_base{100};
-  uint64_t first_per_person{0};
-  uint64_t first_most{100};
-  uint64_t base{500};
-  uint64_t per_person{0};
-  uint64_t most{500};
+  uint64_t first_per_person{20};
+  uint64_t first_most{500};
+  uint64_t base{100};
+  uint64_t per_person{30};
+  uint64_t most{1500};
 
   // All customers together: this number, or this share of what Amazon allows
   // us, whichever is less

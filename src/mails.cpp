@@ -29,9 +29,9 @@ const size_t k_longest_filename = 255;
 const size_t k_longest_subject = 2'000;
 // The IC takes a request of 2,000,000 bytes, its headers included
 const size_t k_most_bytes = 1'990'000;
-// In 24 hours, of one customer: mails that Amazon did not take yet, each of which
+// In an hour, of one customer: mails that Amazon did not take yet, each of which
 // cost a whole call
-const int64_t k_most_in_vain = 200;
+const int64_t k_most_in_vain = 50;
 // Each holds a few copies of its mail in memory
 const uint64_t k_most_at_once = 100;
 const uint64_t k_most_at_once_of_one = 10;
@@ -244,9 +244,9 @@ std::string why_later(const std::string &canister, const std::string &domain,
     return "The limit for all mail servers together is reached for today.";
   if (database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
                        "state = 'later' AND created_ns > ?",
-                       canister, now() - database::k_day_ns) >= k_most_in_vain)
+                       canister, now() - 3600 * k_second_ns) >= k_most_in_vain)
     return "The mail provider did not take too many mails of your mail server "
-           "today.";
+           "in the last hour.";
   if (g_under_way >= k_most_at_once ||
       database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
                        "state = 'open' AND created_ns > ?",
