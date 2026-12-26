@@ -40,6 +40,8 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 - The tests never call Amazon. `test/canister/fake_amazon.py` stands in, and the only keys are those of Amazon's published examples.
 - The log never has an address, a subject, a part of a mail or a key. `native/test_mails.cpp` and `test/test_secret.py` check it.
 
+**Not here yet:** how a customer's domain becomes ready. Until that is built, `relaySend` answers `later` for every mail.
+
 ## Installing
 
 Take the wasm of the `reproducible-build` job of `main`'s last run, and compare its SHA-256 with a build of your own (`make docker-build`). Only the build without the `dev_` methods is ever installed.

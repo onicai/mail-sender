@@ -57,6 +57,8 @@ IC_Task<std::string> ask(std::string key_id) {
   request.service = "ses";
   request.path = "/v2/email/account";
   request.key_id = key_id;
+  // The answer has the whole text of our request for production access
+  request.max_response_bytes = 32'768;
   const aws::Answer answer = co_await aws::call(std::move(request));
 
   if (answer.kind == aws::Answer::Kind::NotMade)

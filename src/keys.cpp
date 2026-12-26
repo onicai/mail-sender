@@ -47,6 +47,11 @@ bool known(const std::string &id) {
   return database::number("SELECT COUNT(*) FROM keys WHERE id = ?", id) != 0;
 }
 
+bool used(const std::string &id) {
+  return database::number("SELECT COUNT(*) FROM keys WHERE id = ? AND used = 1",
+                          id) != 0;
+}
+
 void use(const std::string &id) {
   database::run("UPDATE keys SET used = (id = ?)", id);
 }

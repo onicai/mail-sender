@@ -78,11 +78,12 @@ uint64_t limit(const Customer &customer) {
                : std::min(s.most, s.base + s.per_person * customer.people);
 }
 
-// Every mail that may have left counts, also one without an answer
+// Every mail that went to Amazon counts, also one that it refused: it costs us
+// the same
 uint64_t used(const std::string &canister) {
   return static_cast<uint64_t>(database::number(
       "SELECT COALESCE(SUM(recipients), 0) FROM mails WHERE canister = ? AND "
-      "created_ns > ? AND state <> 'rejected'",
+      "created_ns > ?",
       canister, database::now() - database::k_day_ns));
 }
 
@@ -97,7 +98,7 @@ uint64_t total_limit() {
 uint64_t total_used() {
   return static_cast<uint64_t>(
       database::number("SELECT COALESCE(SUM(recipients), 0) FROM mails WHERE "
-                       "created_ns > ? AND state <> 'rejected'",
+                       "created_ns > ?",
                        database::now() - database::k_day_ns));
 }
 

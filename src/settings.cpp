@@ -68,6 +68,8 @@ std::string set(Settings s) {
   if (s.total_percent > 100) return "total_percent is more than 100";
   if (s.doubt_minutes < 10 || s.doubt_minutes > 1440)
     return "doubt_minutes is not from 10 to 1440";
+  // Amazon's own limit is another in each region: unknown until it is asked
+  if (s.region != get().region) database::set_number("account.quota", 0);
   for (const auto &[key, value] : texts(s))
     database::set_text(std::string("set.") + key, *value);
   for (const auto &[key, value] : numbers(s))

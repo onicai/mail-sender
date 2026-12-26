@@ -216,6 +216,12 @@ std::string quote(const std::string &text) {
     if (c == '"' || c == '\\') {
       out += '\\';
       out += c;
+    } else if (c == '\n') { // the three that a mail is full of
+      out += "\\n";
+    } else if (c == '\r') {
+      out += "\\r";
+    } else if (c == '\t') {
+      out += "\\t";
     } else if (byte < 0x20 || byte == 0x7f) {
       out += "\\u00";
       out += digits[byte >> 4];

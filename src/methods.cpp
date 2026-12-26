@@ -107,6 +107,10 @@ IC_Task<std::string> try_key(std::string id) {
   const std::string problem = co_await gate::ask(id);
   // Removed meanwhile, or in the hands of a second call
   if (!keys::known(id)) co_return "The key is gone again.";
+  if (!problem.empty() && keys::used(id))
+    co_return "This key signs the requests, and goes on to: only this try "
+              "failed: " +
+        problem + ".";
   if (!problem.empty())
     co_return "The key is kept, but it is not used: " + problem +
         ". Try test_key later, or remove it with remove_key.";

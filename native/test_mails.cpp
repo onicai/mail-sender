@@ -154,10 +154,9 @@ void test_answers() {
   }
   for (const auto &[code, error] : std::vector<std::pair<int, std::string>>{
            {403, "SignatureDoesNotMatch"},
-           {403, "AccessDeniedException"},
-           {404, "NotFoundException"},
-           {400, "AccountSuspendedException"},
-           {418, ""}}) {
+           {403, "UnrecognizedClientException"},
+           {400, "SendingPausedException"},
+           {400, "AccountSuspendedException"}}) {
     const std::string test = "our own fault makes all mail wait: " + error;
     amazon_says(code, "{}", error);
     const Mail mail = numbered();
@@ -168,6 +167,31 @@ void test_answers() {
     check(test, !asked_amazon(), "it went to Amazon");
     open_gate(test);
     sent_ok();
+    expect(test, send(test, mail), "variant { sent }");
+  }
+  for (const auto &[code, error] :
+       std::vector<std::pair<int, std::string>>{{403, "AccessDeniedException"},
+                                                {404, "NotFoundException"},
+                                                {418, ""}}) {
+    const std::string test =
+        "a strange answer holds up only its mail: " + error;
+    amazon_says(code, "{}", error);
+    const Mail mail = numbered();
+    expect(test, send(test, mail), "later");
+    sent_ok();
+    expect(test, send(test, numbered()), "variant { sent }");
+    expect(test, send(test, mail), "variant { sent }");
+  }
+  {
+    const std::string test =
+        "a mail of the size that a mail server lets through";
+    sent_ok();
+    Mail mail = numbered();
+    // Each line break is two bytes there, and here
+    std::string lines;
+    for (int i = 0; i < 970'000; ++i)
+      lines += "\\n";
+    mail.html = lines;
     expect(test, send(test, mail), "variant { sent }");
   }
 }
@@ -349,6 +373,19 @@ void test_limits() {
     expect(test, send(test, mail), "variant { sent }");
   }
   {
+    const std::string test = "a mail that Amazon refused counts too";
+    CALL(test, set_customer, by_hand + "true; per_day = 20 })");
+    amazon_says(400, "{}", "MessageRejected");
+    Mail mail = numbered();
+    mail.to = recipients(5);
+    expect(test, send(test, mail), "rejected");
+    sent_ok();
+    mail = numbered();
+    mail.to = recipients(5);
+    expect(test, send(test, mail), "limit of 20 recipients");
+    CALL(test, set_customer, by_hand + "true; per_day = 60 })");
+  }
+  {
     const std::string test = "the limit of all together";
     set(test, "total_per_day=20;");
     Mail mail = numbered();
@@ -373,15 +410,6 @@ void test_mails(MockIC &mock_ic) {
   }
   test_refused_at_once();
   test_answers();
-  {
-    const std::string test = "Amazon paused one customer, or all";
-    // The same answer to the question about the account: no account at all
-    amazon_says(400, "{}", "SendingPausedException");
-    const Mail mail = numbered();
-    expect(test, send(test, mail), "later");
-    expect_not(test, CALL(test, status, "()"), "waiting = \"\"");
-    open_gate(test);
-  }
   test_doubt();
   test_overlap(mock_ic);
   test_stops();

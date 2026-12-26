@@ -57,7 +57,8 @@ def functions(wasm: Path) -> Set[str]:
 
 
 def methods(did: Path) -> Set[str]:
-    service = did.read_text().split("service :", 1)[1]
+    text = re.sub(r"\s*//.*", "", did.read_text())
+    service = text.split("service :", 1)[1]
     kinds = re.findall(r'^\s*"(\w+)"\s*:.*?(query)?;$', service, re.M)
     return {f"canister_{kind or 'update'} {name}" for name, kind in kinds}
 

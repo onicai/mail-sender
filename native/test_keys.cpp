@@ -54,6 +54,14 @@ void test_keys(MockIC &) {
     expect_not(test, request, SECRET);
   }
   {
+    const std::string test = "a try that fails says that the key stays in use";
+    amazon_is_silent();
+    const std::string reply = CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    expect(test, reply, "signs the requests");
+    expect_not(test, reply, "remove");
+    amazon_says(200, k_account);
+  }
+  {
     const std::string test = "two keys at most, and the new one takes over";
     const std::string second = "AKIDSECONDSECOND";
     CALL(test, set_key, key(second, std::string(40, 'x')));

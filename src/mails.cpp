@@ -264,10 +264,23 @@ Status later(int64_t id, const std::string &reason) {
 }
 
 struct Verdict {
-  enum class Kind { Sent, Refused, Later, CloseGate, AskWhoIsPaused, Doubt };
+  enum class Kind { Sent, Refused, Later, CloseGate, Doubt };
   Kind kind;
   std::string reason; // for the person who wrote the mail
 };
+
+// Whether it is about our key or our account, and so the same for every mail
+bool closes_gate(const aws::Answer &answer) {
+  for (const char *error :
+       {"SendingPausedException", "AccountSuspendedException",
+        "UnrecognizedClientException", "InvalidClientTokenId",
+        "InvalidSignatureException", "SignatureDoesNotMatch",
+        "IncompleteSignature", "ExpiredTokenException", "RequestExpired",
+        "OptInRequired"}) {
+    if (answer.error == error) return true;
+  }
+  return false;
+}
 
 Verdict judge(const aws::Answer &answer) {
   using Kind = Verdict::Kind;
@@ -282,8 +295,6 @@ Verdict judge(const aws::Answer &answer) {
   if (answer.status == 429 || answer.error == "ThrottlingException" ||
       answer.error == "LimitExceededException")
     return {Kind::Later, "The mail provider is too busy at the moment."};
-  if (answer.error == "SendingPausedException")
-    return {Kind::AskWhoIsPaused, k_not_now};
   if (answer.status == 413) return {Kind::Refused, "The mail is too large."};
   if (answer.error == "MailFromDomainNotVerifiedException" ||
       answer.message.find("not verified") != std::string::npos)
@@ -294,8 +305,11 @@ Verdict judge(const aws::Answer &answer) {
       answer.error == "ValidationException")
     return {Kind::Refused, "The mail provider refused this mail: " +
                                names::cleaned(answer.message)};
-  // Our key, our account or our settings: it would be so for every mail
-  return {Kind::CloseGate, k_not_now};
+  if (closes_gate(answer)) return {Kind::CloseGate, k_not_now};
+  // Something about this mail that we don't know: the others go on
+  database::log("a mail waits: HTTP " + std::to_string(answer.status) + " " +
+                answer.error);
+  return {Kind::Later, k_not_now};
 }
 
 IC_Async relay_send_async() {
@@ -372,18 +386,7 @@ IC_Async relay_send_async() {
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
-  Verdict verdict = judge(answer);
-  if (verdict.kind == Verdict::Kind::AskWhoIsPaused) {
-    // Amazon pauses one customer or the whole account, in the same words
-    const std::string account = co_await gate::ask("");
-    if (account.empty()) {
-      customers::stop(canister, "the mail provider paused it");
-      database::log(canister + " is stopped: Amazon paused it");
-    } else {
-      gate::close(account);
-    }
-    verdict.kind = Verdict::Kind::Later;
-  }
+  const Verdict verdict = judge(answer);
   switch (verdict.kind) {
   case Verdict::Kind::Sent:
     end(id, "sent", "");
@@ -395,7 +398,6 @@ IC_Async relay_send_async() {
     gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
     [[fallthrough]];
   case Verdict::Kind::Later:
-  case Verdict::Kind::AskWhoIsPaused:
     reply(ic_api, later(id, verdict.reason));
     co_return;
   case Verdict::Kind::Doubt:
