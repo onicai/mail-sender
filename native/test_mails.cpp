@@ -243,6 +243,27 @@ void test_doubt() {
   }
 }
 
+// The mail server waits a minute for the first answer
+void test_slow_question(MockIC &mock_ic) {
+  const std::string test = "after a slow answer about the account a mail waits";
+  amazon_is_silent();
+  send(test, numbered());
+  CALL(test, dev_clock, "(61)");
+  amazon_says(200, k_account);
+  const Mail mail = numbered();
+  const std::string args = encoded(test, "relaySend", mail.args());
+  mock_ic.set_auto_drain(false);
+  const auto call = mock_ic.start_call(test, relaySend, args, CUSTOMER);
+  CALL(test, dev_clock, "(90)");
+  mock_ic.drain();
+  mock_ic.set_auto_drain(true);
+  expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)), "later");
+  expect(test, last_request(), "/v2/email/account"); // nothing was sent
+  sent_ok();
+  expect(test, send(test, mail), "variant { sent }");
+  CALL(test, dev_clock, "(0)");
+}
+
 void test_overlap(MockIC &mock_ic) {
   const std::string test = "a second call while the first is open";
   sent_ok();
@@ -430,6 +451,7 @@ void test_mails(MockIC &mock_ic) {
   test_refused_at_once();
   test_answers();
   test_doubt();
+  test_slow_question(mock_ic);
   test_overlap(mock_ic);
   test_stops();
   test_limits();

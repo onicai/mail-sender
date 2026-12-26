@@ -32,6 +32,9 @@ const size_t k_most_bytes = 1'990'000;
 // In an hour, of one customer: mails that Amazon did not take yet, each of which
 // cost a whole call
 const int64_t k_most_in_vain = 50;
+// The mail server calls again after a minute, and then takes no "later" from the
+// first call any more. After a question this slow, a send could end too late.
+const int64_t k_slow_question_ns = 20 * k_second_ns;
 // Each holds a few copies of its mail in memory
 const uint64_t k_most_at_once = 100;
 const uint64_t k_most_at_once_of_one = 10;
@@ -384,8 +387,9 @@ IC_Async relay_send_async() {
   const UnderWay counted;
 
   if (!gate::closed().empty()) {
+    const int64_t began = now();
     const std::string closed = co_await gate::ask("");
-    if (!closed.empty()) {
+    if (!closed.empty() || now() - began > k_slow_question_ns) {
       reply(ic_api, later(id, k_not_now));
       co_return;
     }
