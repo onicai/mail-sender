@@ -178,8 +178,11 @@ void test_answers() {
     amazon_says(code, "{}", error);
     const Mail mail = numbered();
     expect(test, send(test, mail), "later");
+    expect(test, CALL(test, status, "()"),
+           "trouble = \"HTTP " + std::to_string(code));
     sent_ok();
     expect(test, send(test, numbered()), "variant { sent }");
+    expect(test, CALL(test, status, "()"), "trouble = \"\"");
     expect(test, send(test, mail), "variant { sent }");
   }
   {
@@ -383,6 +386,20 @@ void test_limits() {
     mail = numbered();
     mail.to = recipients(5);
     expect(test, send(test, mail), "limit of 20 recipients");
+    CALL(test, set_customer, by_hand + "true; per_day = 60 })");
+  }
+  {
+    const std::string test = "a customer whose mails Amazon never takes";
+    CALL(test, set_customer, by_hand + "true; per_day = 1_000 })");
+    amazon_says(400, "{}", "MailFromDomainNotVerifiedException");
+    const Mail mail = numbered();
+    for (int i = 0; i < 200; ++i)
+      expect(test, send(test, mail), "does not know the domain");
+    sent_ok();
+    expect(test, send(test, mail), "did not take too many");
+    check(test, !asked_amazon(), "it went to Amazon");
+    CALL(test, dev_clock, "(273_000)"); // the next day
+    expect(test, send(test, mail), "variant { sent }");
     CALL(test, set_customer, by_hand + "true; per_day = 60 })");
   }
   {

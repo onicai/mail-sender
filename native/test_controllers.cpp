@@ -40,6 +40,8 @@ void test_controllers(MockIC &) {
     s.replace(at, 9, "eu-west-1");
     CALL(test, set_settings, s);
     expect(test, CALL(test, get_settings, "()"), "region = \"eu-west-1\"");
+    // The quota there is not known
+    expect(test, CALL(test, status, "()"), "waiting = \"Amazon was not asked");
 
     // Where the mail goes is made from the region
     for (const char *bad : {"", "evil.example/", "a b", "-x"}) {

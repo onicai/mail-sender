@@ -57,8 +57,11 @@ void test_keys(MockIC &) {
     const std::string test = "a try that fails says that the key stays in use";
     amazon_is_silent();
     const std::string reply = CALL(test, test_key, "(\"" + KEY_ID + "\")");
-    expect(test, reply, "signs the requests");
+    expect(test, reply, "Only this try failed");
     expect_not(test, reply, "remove");
+    amazon_says(403, "{}", "UnrecognizedClientException");
+    expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"),
+           "No mail can go out");
     amazon_says(200, k_account);
   }
   {

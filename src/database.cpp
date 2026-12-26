@@ -50,7 +50,7 @@ CREATE TABLE mails(
   created_ns INTEGER NOT NULL,
   size INTEGER NOT NULL,
   recipients INTEGER NOT NULL,
-  state TEXT NOT NULL, -- open, sent, rejected or unknown
+  state TEXT NOT NULL, -- open, sent, rejected or later
   reason TEXT NOT NULL DEFAULT '',
   ended_ns INTEGER NOT NULL DEFAULT 0,
   UNIQUE(canister, outbox_id)

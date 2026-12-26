@@ -5,6 +5,7 @@
 #include "aws.h"
 #include "database.h"
 #include "json.h"
+#include "settings.h"
 
 using database::get_number;
 using database::get_text;
@@ -14,6 +15,8 @@ using database::set_number;
 using database::set_text;
 
 namespace gate {
+
+const char *const k_no_answer = "Amazon gives no clear answer";
 
 namespace {
 const int64_t k_first_wait_ns = 60 * k_second_ns;
@@ -59,18 +62,20 @@ IC_Task<std::string> ask(std::string key_id) {
   request.key_id = key_id;
   // The answer has the whole text of our request for production access
   request.max_response_bytes = 32'768;
+  const std::string region = settings::get().region;
   const aws::Answer answer = co_await aws::call(std::move(request));
+  // About the wrong region, as the settings changed meanwhile
+  if (settings::get().region != region) co_return k_no_answer;
 
   if (answer.kind == aws::Answer::Kind::NotMade)
     co_return "there is no key, or too few cycles for a call";
-  if (answer.kind == aws::Answer::Kind::Unclear)
-    co_return "Amazon gives no clear answer";
+  if (answer.kind == aws::Answer::Kind::Unclear) co_return k_no_answer;
   if (answer.status != 200)
     co_return "Amazon refuses our key: HTTP " + std::to_string(answer.status) +
         " " + answer.error;
   const json::Value body = json::parse(answer.body).value_or(json::Value{});
   if (body["SendingEnabled"].kind != json::Value::Kind::Bool)
-    co_return "Amazon gives no clear answer";
+    co_return k_no_answer;
   const double quota = body["SendQuota"]["Max24HourSend"].number;
   set_number("account.quota",
              static_cast<int64_t>(std::clamp(quota, 0.0, 1e12)));

@@ -108,9 +108,10 @@ IC_Task<std::string> try_key(std::string id) {
   // Removed meanwhile, or in the hands of a second call
   if (!keys::known(id)) co_return "The key is gone again.";
   if (!problem.empty() && keys::used(id))
-    co_return "This key signs the requests, and goes on to: only this try "
-              "failed: " +
-        problem + ".";
+    co_return "This key is in use, and stays so. " +
+        (problem == gate::k_no_answer
+             ? std::string("Only this try failed: " + problem + ".")
+             : "No mail can go out with it: " + problem + ".");
   if (!problem.empty())
     co_return "The key is kept, but it is not used: " + problem +
         ". Try test_key later, or remove it with remove_key.";
@@ -202,7 +203,10 @@ void set_settings() {
   require_controller(ic_api);
   Settings s;
   ic_api.from_wire(settings_reader(s));
+  const bool other_region = s.region != settings::get().region;
   refuse(settings::set(s));
+  // What Amazon allows us is another number there: no mail before it is asked
+  if (other_region) gate::close("Amazon was not asked yet in " + s.region);
   database::log("new settings");
   ic_api.to_wire();
 }
@@ -299,6 +303,7 @@ void status() {
   r.append("version", CandidTypeText{std::string(k_version)});
   r.append("stopped", CandidTypeText{gate::stopped()});
   r.append("waiting", CandidTypeText{gate::closed()});
+  r.append("trouble", CandidTypeText{database::get_text("mails.trouble")});
   r.append("keys", CandidTypeVecOf(key_value({"", 0, false}, false), known));
   r.append("sandbox", CandidTypeOptBool{sandbox});
   r.append("review", CandidTypeText{database::get_text("account.review")});

@@ -13,6 +13,9 @@
 
 namespace gate {
 
+// What ask replies when Amazon says nothing of use
+extern const char *const k_no_answer;
+
 // By a controller, until they open it again; empty opens it
 void stop(const std::string &why);
 std::string stopped();

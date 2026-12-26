@@ -56,6 +56,9 @@ type Status = record {
   version : text;
   stopped : text; // why a controller stopped all sending, or empty
   waiting : text; // why sending waits by itself, or empty
+  // Amazon's last strange refusal, until a mail goes out again: a wrong
+  // configuration set, or a right that our key does not have
+  trouble : text;
   keys : vec Key;
   sandbox : opt bool; // null until Amazon was asked
   review : text; // HEALTHY, PROBATION or SHUTDOWN, as Amazon says
@@ -85,7 +88,7 @@ type Mail = record {
   created_ns : nat64;
   size : nat64;
   recipients : nat64;
-  state : text; // open, sent, rejected or unknown
+  state : text; // open, sent, rejected, or later: one try in vain
 };
 
 type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100

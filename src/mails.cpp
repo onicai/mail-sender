@@ -29,6 +29,9 @@ const size_t k_longest_filename = 255;
 const size_t k_longest_subject = 2'000;
 // The IC takes a request of 2,000,000 bytes, its headers included
 const size_t k_most_bytes = 1'990'000;
+// In 24 hours, of one customer: mails that Amazon did not take yet, each of which
+// cost a whole call
+const int64_t k_most_in_vain = 200;
 // Each holds a few copies of its mail in memory
 const uint64_t k_most_at_once = 100;
 const uint64_t k_most_at_once_of_one = 10;
@@ -239,6 +242,11 @@ std::string why_later(const std::string &canister, const std::string &domain,
            " recipients in 24 hours.";
   if (customers::total_used() + recipients > customers::total_limit())
     return "The limit for all mail servers together is reached for today.";
+  if (database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
+                       "state = 'later' AND created_ns > ?",
+                       canister, now() - database::k_day_ns) >= k_most_in_vain)
+    return "The mail provider did not take too many mails of your mail server "
+           "today.";
   if (g_under_way >= k_most_at_once ||
       database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
                        "state = 'open' AND created_ns > ?",
@@ -257,7 +265,17 @@ void end(int64_t id, const char *state, const std::string &reason) {
                 state, reason, now(), id);
 }
 
-// Certainly not sent: as if it had never come
+// Amazon did not take it, and it is certainly not sent. Its number is free again,
+// and the row stays as one more try in vain: no outbox id has a slash in it.
+Status in_vain(int64_t id, const std::string &reason) {
+  database::run("UPDATE mails SET state = 'later', recipients = 0, outbox_id = "
+                "outbox_id || '/' || id, ended_ns = ? "
+                "WHERE id = ? AND state = 'open'",
+                now(), id);
+  return {"later", reason};
+}
+
+// Certainly not sent, and nothing was tried: as if it had never come
 Status later(int64_t id, const std::string &reason) {
   database::run("DELETE FROM mails WHERE id = ? AND state = 'open'", id);
   return {"later", reason};
@@ -307,8 +325,10 @@ Verdict judge(const aws::Answer &answer) {
                                names::cleaned(answer.message)};
   if (closes_gate(answer)) return {Kind::CloseGate, k_not_now};
   // Something about this mail that we don't know: the others go on
-  database::log("a mail waits: HTTP " + std::to_string(answer.status) + " " +
-                answer.error);
+  const std::string what =
+      "HTTP " + std::to_string(answer.status) + " " + answer.error;
+  database::log("a mail waits: " + what);
+  database::set_text("mails.trouble", what);
   return {Kind::Later, k_not_now};
 }
 
@@ -383,6 +403,8 @@ IC_Async relay_send_async() {
   request.path = "/v2/email/outbound-emails";
   request.headers["content-type"] = "application/json";
   request.body = std::move(body) + tags(canister, id);
+  // An error can name every recipient
+  request.max_response_bytes = 32'768;
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
@@ -390,6 +412,8 @@ IC_Async relay_send_async() {
   switch (verdict.kind) {
   case Verdict::Kind::Sent:
     end(id, "sent", "");
+    if (!database::get_text("mails.trouble").empty())
+      database::set_text("mails.trouble", "");
     break;
   case Verdict::Kind::Refused:
     end(id, "rejected", verdict.reason);
@@ -398,7 +422,9 @@ IC_Async relay_send_async() {
     gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
     [[fallthrough]];
   case Verdict::Kind::Later:
-    reply(ic_api, later(id, verdict.reason));
+    reply(ic_api, answer.kind == aws::Answer::Kind::NotMade
+                      ? later(id, verdict.reason)
+                      : in_vain(id, verdict.reason));
     co_return;
   case Verdict::Kind::Doubt:
     // It stays open: Amazon's report, or the time, decides
