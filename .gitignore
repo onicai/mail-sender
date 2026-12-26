@@ -1,0 +1,15 @@
+._*
+.DS_Store
+build/
+build-library/
+build-library-native/
+build-native/
+.icp/
+**/src/declarations/
+__pycache__/
+out/
+.env
+.env.*
+_handoff/
+.icp-identity
+CLAUDE-SECURITY-*/
