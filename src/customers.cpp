@@ -177,6 +177,10 @@ std::vector<Customer> list() {
 void other_manager() {
   g_strangers.clear();
   g_silent_until = 0;
+  // Without an answer they go on for two more days, as always
+  database::run("UPDATE customers SET checked_ns = min(checked_ns, ?) WHERE "
+                "checked_ns <> 0",
+                database::now() - k_check_ns);
 }
 
 void put(const std::string &canister, bool trusted, uint64_t per_day) {

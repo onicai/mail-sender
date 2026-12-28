@@ -670,8 +670,11 @@ void test_the_manager(MockIC &mock_ic) {
     manager_says(mock_ic, who, false, SECOND);
     set(test, "manager", SECOND);
     is(test, ask(test, who), "preparing");
-    CALL(test, remove_customer, "(principal \"" + who + "\")");
+    // And back to the first one, which does not know it
     set(test, "manager", MANAGER);
+    is(test, ask(test, who), "refused");
+    CALL(test, remove_customer, "(principal \"" + who + "\")");
+    later(test, 3700);
   }
   {
     const std::string test = "the manager gives no answer";
