@@ -111,7 +111,8 @@ IC_Async look() {
     // No answer to this question holds up no mail
     if (!problem.empty() && problem != gate::k_no_answer) {
       gate::close(problem);
-      raise("account", "Nothing goes out: " + problem + ".");
+      raise("account", "Sending stopped: " + problem +
+                           ". As this mail got out, it goes on.");
     }
   }
   // Whoever heard of it first
