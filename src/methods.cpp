@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "alarms.h"
 #include "api.h"
 #include "customers.h"
 #include "database.h"
@@ -16,6 +17,7 @@
 #include "ic_api.h"
 #include "ic_async.h"
 #include "keys.h"
+#include "reports.h"
 #include "ses.h"
 #include "settings.h"
 #include "site.h"
@@ -167,6 +169,16 @@ IC_Async test_key_async() {
   ic_api.to_wire(CandidTypeText{result});
 }
 
+// Each in a message of its own, so that a trap in one stops no other
+void start_timers() {
+  const auto minute = static_cast<uint64_t>(60 * database::k_second_ns);
+  IC_API::set_timer_recurring(minute, [] { domains::work(); });
+  IC_API::set_timer_recurring(minute, [] { reports::read_queue(); });
+  IC_API::set_timer_recurring(minute, [] { reports::bring(); });
+  IC_API::set_timer_recurring(minute, [] { alarms::send(); });
+  IC_API::set_timer_recurring(10 * minute, [] { alarms::look(); });
+}
+
 CandidTypeRecord settings_reader(Settings &s) {
   CandidTypeRecord r;
   for (const auto &[name, value] : settings::texts(s))
@@ -182,14 +194,14 @@ void canister_init() {
   IC_API ic_api(CanisterInit{std::string(__func__)}, false);
   ic_api.from_wire();
   database::open();
-  domains::start();
+  start_timers();
 }
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
   database::open();
   database::log(std::string("upgraded to ") + k_version);
-  domains::start();
+  start_timers();
 }
 
 void canister_inspect_message() {
@@ -345,6 +357,11 @@ void status() {
            nat(database::number("SELECT COUNT(*) FROM mails WHERE state = "
                                 "'open' AND created_ns > ?",
                                 now - 7 * database::k_day_ns)));
+  r.append("twice", nat(reports::twice()));
+  r.append("unreported", nat(reports::unreported()));
+  r.append("queue_read_ns", nat(database::get_number("queue.read_ns")));
+  r.append("reports_waiting",
+           nat(database::number("SELECT COUNT(*) FROM reports")));
   r.append("cycles", CandidTypeNat{ic_api.get_canister_self_cycle_balance()});
   r.append("memory_bytes", nat(db::stable_memory_bytes()));
   ic_api.to_wire(r);

@@ -14,8 +14,8 @@ namespace customers {
 namespace {
 
 const char *const k_columns = "SELECT canister, since_ns, trusted, per_day, "
-                              "people, stopped, by_hand, checked_ns FROM "
-                              "customers ";
+                              "people, stopped, by_hand, checked_ns, "
+                              "forgiven_ns FROM customers ";
 
 Customer read(Query &query) {
   Customer c;
@@ -27,6 +27,7 @@ Customer read(Query &query) {
   c.stopped = query.text(5);
   c.by_hand = query.integer(6) != 0;
   c.checked_ns = query.integer(7);
+  c.forgiven_ns = query.integer(8);
   return c;
 }
 
@@ -220,8 +221,10 @@ void set_people(const std::string &canister, uint64_t people) {
 }
 
 bool stop(const std::string &canister, const std::string &why) {
-  return database::run("UPDATE customers SET stopped = ? WHERE canister = ?",
-                       why, canister) != 0;
+  return database::run("UPDATE customers SET stopped = ?1, forgiven_ns = CASE "
+                       "WHEN ?1 = '' THEN ?2 ELSE forgiven_ns END "
+                       "WHERE canister = ?3",
+                       why, database::now(), canister) != 0;
 }
 
 uint64_t limit(const Customer &customer) {

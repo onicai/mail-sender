@@ -20,6 +20,7 @@ int main() {
     test_keys(mock_ic);
     test_mails(mock_ic);
     test_domains(mock_ic);
+    test_reports(mock_ic);
     ended = true;
   } catch (const std::exception &e) { // after a failed check
     std::cout << "\nThe tests ended early: " << e.what() << '\n';

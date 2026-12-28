@@ -86,9 +86,10 @@ struct World {
   bool paused = false;       // Amazon takes no mail
   bool cannot_look = false;  // Amazon's own trouble with the DNS
   std::set<std::string> identities, tenants, verified, paused_tenants;
-  bool was_ready = false; // FIRST could send while Amazon was asked
+  std::set<std::pair<std::string, std::string>> uses;  // tenant and domain
+  std::set<std::pair<std::string, std::string>> ended; // uses taken away
   std::string moves;      // to this account, while it is asked about a customer
-  std::set<std::pair<std::string, std::string>> uses; // tenant and domain
+  bool was_ready = false; // FIRST could send while Amazon was asked
   std::vector<std::string> asked; // "POST /v2/... {...}", and the urls
 
   void dkim(const std::string &name) {
@@ -167,6 +168,7 @@ IC_HttpOutcallResponse amazon(const std::string &method,
   const size_t slash = resource.find(":identity/");
   if (path == "/v2/email/tenants/resources/delete") {
     g_world.uses.erase({field("TenantName"), resource.substr(slash + 10)});
+    g_world.ended.insert({field("TenantName"), resource.substr(slash + 10)});
     return says(200, bytes("{}"));
   }
   if (path == "/v2/email/tenants/resources" && slash != std::string::npos)
@@ -642,15 +644,23 @@ void test_withdrawn() {
   expect(test, send(test), "rejected");
   is(test, ask(test), "refused");
   // Each round removes one place and one customer
-  const auto rounds = [&](int days) {
+  const auto rounds = [&](int days, bool second_asks) {
     for (int i = 0; i < days; ++i) {
       later(test, k_day + 60);
+      if (second_asks)
+        for (const char *name : {"n1", "n5", "n6", "n7", "n8"})
+          ask(test, SECOND, std::string(name) + ".example");
       CALL(test, dev_work, "()");
     }
   };
-  rounds(25);
+  // The other customer stays, so that nothing else goes before the domain
+  rounds(25, true);
   check(test, g_world.identities.contains(NAME), "it is gone already");
-  rounds(20);
+  rounds(6, true);
+  check(test, !g_world.identities.contains(NAME), "it is still there");
+  for (const std::string &who : {FIRST, SECOND})
+    check(test, g_world.ended.contains({who, NAME}), who + " still uses it");
+  rounds(45, false);
   check(test, g_world.identities.empty(), "a place is left");
   check(test, g_world.tenants.empty(), "a customer is left");
   customer(test, FIRST);

@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "alarms.h"
 #include "api.h"
 #include "aws.h"
 #include "customers.h"
@@ -15,6 +16,7 @@
 #include "json.h"
 #include "keys.h"
 #include "names.h"
+#include "reports.h"
 #include "ses.h"
 #include "settings.h"
 
@@ -288,32 +290,61 @@ std::string why_later(const std::string &canister, const std::string &domain,
 const char *const k_not_now = "The mail provider does not take mail at the "
                               "moment.";
 
+// How an earlier try ended that its answer called "later", when Amazon's reports
+// said otherwise since: sent, or refused for good
+std::optional<Status> earlier(const std::string &canister,
+                              const std::string &outbox_id) {
+  // It has the mail's number, a slash and its own id. The character after the
+  // slash is 0.
+  Query query("SELECT state, reason FROM mails WHERE canister = ?1 AND "
+              "outbox_id > ?2 || '/' AND outbox_id < ?2 || '0' AND state IN "
+              "('sent', 'rejected') ORDER BY state = 'rejected' LIMIT 1",
+              canister, outbox_id);
+  if (!query.next()) return std::nullopt;
+  return Status{query.text(0), query.text(1)};
+}
+
+// How a mail server names a mail
+struct Name {
+  std::string canister;
+  std::string outbox_id;
+};
+
 void end(int64_t id, const char *state, const std::string &reason) {
-  database::run("UPDATE mails SET state = ?, reason = ?, ended_ns = ? "
-                "WHERE id = ? AND state = 'open'",
-                state, reason, now(), id);
+  const bool ended = database::run("UPDATE mails SET state = ?, reason = ?, "
+                                   "ended_ns = ? WHERE id = ? AND state = "
+                                   "'open'",
+                                   state, reason, now(), id) != 0;
+  if (ended && std::string(state) == "sent") reports::count_twice(id);
+}
+
+// What the mail server hears about a try that did not leave. An earlier one can
+// have left all the same, though its answer said no.
+Status not_sent(const Name &name, const std::string &reason) {
+  return known(name.canister, name.outbox_id).value_or(Status{"later", reason});
 }
 
 // Amazon did not take it, and it is certainly not sent. Its number is free again,
 // and the row stays as one more try in vain: no outbox id has a slash in it.
-Status in_vain(int64_t id, const std::string &reason) {
+Status in_vain(int64_t id, const Name &name, const std::string &reason) {
   database::run("UPDATE mails SET state = 'later', recipients = 0, outbox_id = "
                 "outbox_id || '/' || id, ended_ns = ? "
                 "WHERE id = ? AND state = 'open'",
                 now(), id);
-  return {"later", reason};
+  return not_sent(name, reason);
 }
 
 // Certainly not sent, and nothing was tried: as if it had never come
-Status later(int64_t id, const std::string &reason) {
+Status later(int64_t id, const Name &name, const std::string &reason) {
   database::run("DELETE FROM mails WHERE id = ? AND state = 'open'", id);
-  return {"later", reason};
+  return not_sent(name, reason);
 }
 
 struct Verdict {
   enum class Kind { Sent, Refused, Later, CloseGate, WhoIsPaused, Doubt };
   Kind kind;
-  std::string reason; // for the person who wrote the mail
+  std::string reason;      // for the person who wrote the mail
+  std::string amazon_id{}; // of a mail that was sent
 };
 
 // Whether it is about our key or our account, and so the same for every mail
@@ -336,7 +367,7 @@ Verdict judge(const aws::Answer &answer) {
   if (answer.status < 300) {
     const json::Value body = json::parse(answer.body).value_or(json::Value{});
     if (body["MessageId"].text.empty()) return {Kind::Doubt, ""};
-    return {Kind::Sent, ""};
+    return {Kind::Sent, "", body["MessageId"].text};
   }
   if (answer.status == 429 || answer.error == "ThrottlingException" ||
       answer.error == "LimitExceededException")
@@ -428,37 +459,44 @@ IC_Async relay_send_async() {
                 "recipients, state) VALUES(?, ?, ?, ?, ?, 'open')",
                 canister, outbox_id, now(), body.size(), recipients);
   const int64_t id = db::last_insert_id(database::connection());
+  const Name name{canister, outbox_id};
   const UnderWay counted;
 
   if (!gate::closed().empty()) {
     const std::string closed = co_await gate::ask("");
     if (!closed.empty() || now() - began > k_slow_question_ns) {
-      reply(ic_api, later(id, k_not_now));
+      reply(ic_api, later(id, name, k_not_now));
       co_return;
     }
     // What a controller stopped meanwhile stays stopped
     const std::optional<Customer> customer = customers::find(canister);
     if (!gate::stopped().empty() || !customer || !customer->stopped.empty() ||
         customers::dropped(*customer)) {
-      reply(ic_api, later(id, "Sending is paused at the moment."));
+      reply(ic_api, later(id, name, "Sending is paused at the moment."));
       co_return;
     }
     // The domain can name another mail server by now
     if (!domains::ready(domain, canister)) {
-      reply(ic_api, later(id, k_not_now));
+      reply(ic_api, later(id, name, k_not_now));
       co_return;
     }
     // A controller or Amazon can have set a lower limit. This mail is counted
     // already.
     const uint64_t limit = customers::limit(*customer);
     if (customers::used(canister) > limit) {
-      reply(ic_api, later(id, limit_reached(limit)));
+      reply(ic_api, later(id, name, limit_reached(limit)));
       co_return;
     }
     if (customers::total_used() > customers::total_limit()) {
-      reply(ic_api, later(id, k_all_full));
+      reply(ic_api, later(id, name, k_all_full));
       co_return;
     }
+  }
+
+  // Amazon's report on an earlier try can have come while this one waited
+  if (earlier(canister, outbox_id)) {
+    reply(ic_api, later(id, name, k_not_now));
+    co_return;
   }
 
   aws::Request request;
@@ -490,12 +528,16 @@ IC_Async relay_send_async() {
       if (customer && customer->stopped.empty()) {
         customers::stop(canister, "the mail provider paused it");
         database::log(canister + " is stopped: Amazon paused it");
+        alarms::paused(*customer,
+                       "Amazon paused mail server " + canister +
+                           ". Look into it there, then use allow_sending.");
       }
     }
   }
   switch (verdict.kind) {
   case Verdict::Kind::Sent:
     end(id, "sent", "");
+    reports::numbered(id, verdict.amazon_id);
     if (!database::get_text("mails.trouble").empty())
       database::set_text("mails.trouble", "");
     break;
@@ -510,11 +552,12 @@ IC_Async relay_send_async() {
   case Verdict::Kind::Later:
   case Verdict::Kind::WhoIsPaused:
     reply(ic_api, answer.kind == aws::Answer::Kind::NotMade
-                      ? later(id, verdict.reason)
-                      : in_vain(id, verdict.reason));
+                      ? later(id, name, verdict.reason)
+                      : in_vain(id, name, verdict.reason));
     co_return;
   case Verdict::Kind::Doubt:
     // It stays open: Amazon's report, or the time, decides
+    database::run("UPDATE mails SET doubt = 1 WHERE id = ?", id);
     gate::close("no clear answer to mail " + std::to_string(id));
     break;
   }
@@ -528,9 +571,15 @@ std::optional<Status> known(const std::string &canister,
   Query query("SELECT state, reason, created_ns FROM mails "
               "WHERE canister = ? AND outbox_id = ?",
               canister, outbox_id);
-  if (!query.next()) return std::nullopt;
-  const std::string state = query.text(0);
-  if (state != "open") return Status{state, query.text(1)};
+  const bool found = query.next();
+  const std::string state = found ? query.text(0) : "";
+  if (state == "sent") return Status{state, query.text(1)};
+  // Sent, when any of its tries left. One that was refused says nothing about
+  // a try that is still under way.
+  const std::optional<Status> before = earlier(canister, outbox_id);
+  if (before && (!found || before->kind == "sent")) return before;
+  if (!found) return std::nullopt;
+  if (state == "rejected") return Status{state, query.text(1)};
   const int64_t doubt_ns =
       static_cast<int64_t>(settings::get().doubt_minutes) * 60 * k_second_ns;
   if (now() - query.integer(2) < doubt_ns) return Status{"sending", ""};
