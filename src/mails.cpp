@@ -505,6 +505,7 @@ IC_Async relay_send_async() {
   request.max_response_bytes = 32'768;
   const std::string signer = keys::in_use();
   const std::optional<int64_t> serial = keys::serial(signer);
+  const std::string where = ses::where();
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
@@ -512,11 +513,12 @@ IC_Async relay_send_async() {
   if (verdict.kind == Verdict::Kind::WhoIsPaused) {
     // Amazon pauses one tenant, a configuration set or the whole account, in
     // the same words
-    const std::string where = ses::where();
     const std::optional<bool> only_this = co_await ses::tenant_paused(canister);
     verdict.kind = Verdict::Kind::CloseGate;
-    // An answer of another region or account stops nobody
-    if (only_this.value_or(false) && ses::where() == where) {
+    if (ses::where() != where) {
+      // An answer of a region or account that we left stops nobody
+      verdict.kind = Verdict::Kind::Later;
+    } else if (only_this.value_or(false)) {
       verdict.kind = Verdict::Kind::Later;
       const std::optional<Customer> customer = customers::find(canister);
       if (customer && customer->stopped.empty()) {
