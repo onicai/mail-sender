@@ -474,9 +474,11 @@ IC_Async relay_send_async() {
   if (verdict.kind == Verdict::Kind::WhoIsPaused) {
     // Amazon pauses one tenant, a configuration set or the whole account, in
     // the same words
+    const std::string where = ses::where();
     const std::optional<bool> only_this = co_await ses::tenant_paused(canister);
     verdict.kind = Verdict::Kind::CloseGate;
-    if (only_this.value_or(false)) {
+    // An answer of another region or account stops nobody
+    if (only_this.value_or(false) && ses::where() == where) {
       verdict.kind = Verdict::Kind::Later;
       const std::optional<Customer> customer = customers::find(canister);
       if (customer && customer->stopped.empty()) {

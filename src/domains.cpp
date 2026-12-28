@@ -37,7 +37,9 @@ const int64_t k_forget_ns = 30 * k_day_ns;
 const int64_t k_stuck_ns = 15 * 60 * k_second_ns;
 const int k_most_in_a_round = 20;
 const int64_t k_most_domains = 5; // of one customer
-const int64_t k_new_a_day = 5;    // places at Amazon, for one customer
+// Its records have longer names: Amazon's token and ._domainkey. come before it
+const size_t k_longest_name = 200;
+const int64_t k_new_a_day = 5; // places at Amazon, for one customer
 
 // Each costs about ten calls out. A mail server that waits for its records asks
 // 144 times on the first day.
@@ -482,6 +484,8 @@ IC_Task<Report> report(std::string name, std::string canister) {
       "This mail server is not one of those that may send this way.";
   if (!names::valid_domain(name))
     co_return Report{"refused", "The name of the domain is not valid.", {}};
+  if (name.size() > k_longest_name)
+    co_return Report{"refused", "The name of the domain is too long.", {}};
   const customers::Admitted admitted = co_await customers::admit(canister);
   if (admitted == customers::Admitted::No)
     co_return Report{"refused", stranger, {}};
@@ -538,7 +542,8 @@ bool ready(const std::string &name, const std::string &canister) {
   // The time counts too: nothing goes out for a domain whose daily look did not
   // happen
   return database::number("SELECT COUNT(*) FROM domains WHERE name = ? AND "
-                          "canister = ? AND state = 'ready' AND proved_ns > ? "
+                          "canister = ? AND state = 'ready' AND "
+                          "min(proved_ns, records_ns) > ? "
                           "AND placed = ? AND placed <> ''",
                           name, canister, now() - k_patience_ns - k_day_ns,
                           ses::where()) != 0;
