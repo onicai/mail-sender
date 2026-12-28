@@ -116,7 +116,7 @@ type Status = record {
 type Customer = record {
   canister : principal;
   by_hand : bool; // false: the manager's
-  dropped : bool; // the manager no longer has it, so it may not send
+  dropped : bool; // the manager no longer has it, or none is set: it may not send
   since_ns : nat64;
   trusted : bool; // no first period
   per_day : nat64; // a limit of its own, or 0
