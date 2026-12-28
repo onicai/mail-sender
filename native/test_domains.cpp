@@ -474,10 +474,11 @@ void test_daily_look() {
   {
     const std::string test = "Amazon lost the domain: it is made again";
     g_world.identities.erase(NAME);
+    // It can take one more look, unless the former mail server looks too
     next_day(test);
-    expect(test, send(test), "not ready");
     is(test, look(test), "ready");
     check(test, g_world.identities.contains(NAME), "it is not there");
+    expect(test, send(test), "variant { sent }");
   }
   {
     const std::string test = "nobody answers: it goes on for a while";
