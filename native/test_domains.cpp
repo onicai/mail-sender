@@ -690,6 +690,9 @@ void test_a_slow_look(MockIC &mock_ic) {
   const std::string test = "a look that took too long comes again in an hour";
   later(test, 61);
   ask(test, FIRST, "slow.example");
+  // The answers come only with drain(). What they say does not matter here.
+  outcall::set_answerer(nullptr);
+  native::amazon_says(200, "{}");
   mock_ic.set_auto_drain(false);
   mock_ic.start_call(test, dev_work, native::encoded(test, "dev_work", "()"),
                      native::CONTROLLER);
@@ -697,6 +700,7 @@ void test_a_slow_look(MockIC &mock_ic) {
   CALL(test, dev_work, "()"); // a new round
   mock_ic.drain();
   mock_ic.set_auto_drain(true);
+  outcall::set_answerer(answer);
   g_world.asked.clear();
   later(test, 3601);
   CALL(test, dev_work, "()");
