@@ -389,6 +389,24 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     expect(test, now(test), "twice = " + std::to_string(++went));
   }
   {
+    const std::string test = "the first try left, a report refuses the second";
+    g_amazon.send_status = 429;
+    const Sent one = send(test);
+    CALL(test, relaySend, mail_of(one.outbox_id), MAIL_SERVER);
+    g_amazon.send_status = 200;
+    Sent two = one;
+    two.id = std::to_string(std::stoll(one.id) + 1);
+    g_amazon.queue = {
+        event(one, "Send"),
+        event(two, "Reject", R"(,"reject":{"reason":"Bad content"})")};
+    server_takes(mock_ic);
+    work(test);
+    check(test, told(mock_ic).find("rejected") == std::string::npos,
+          "the mail server hears of a refusal");
+    expect(test, CALL(test, relaySend, mail_of(one.outbox_id), MAIL_SERVER),
+           "{ sent }");
+  }
+  {
     const std::string test = "a report on the first try while the second waits";
     g_amazon.send_status = 429;
     const Sent mail = send(test);
@@ -670,7 +688,7 @@ void test_queue_and_account(MockIC &mock_ic) {
     check(test, alarmed(refused), "it is lost");
   }
   {
-    const std::string test = "an alarm is sent after two days of trouble too";
+    const std::string test = "an alarm is sent after four days of trouble too";
     later(test, 2 * k_day);
     g_amazon.alarm_status = 400;
     g_amazon.review = "PROBATION";
@@ -678,12 +696,21 @@ void test_queue_and_account(MockIC &mock_ic) {
     work(test);
     work(test);
     g_amazon.review = "HEALTHY";
-    later(test, 2 * k_day);
+    for (int i = 0; i < 4; ++i) {
+      later(test, k_day);
+      work(test);
+    }
     g_amazon.alarms.clear();
     g_amazon.alarm_status = 200;
     for (int i = 0; i < 10; ++i)
       work(test);
     check(test, alarmed("PROBATION"), "it is lost");
+    check(test, alarmed("hours old"), "it does not say how old it is");
+    const auto same = std::count_if(
+        g_amazon.alarms.begin(), g_amazon.alarms.end(), [](const auto &one) {
+          return one.find("trillion cycles") != std::string::npos;
+        });
+    check(test, same == 1 || same == 2, "one alarm came for each day");
   }
   {
     const std::string test = "the key is due";
