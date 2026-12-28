@@ -6,7 +6,7 @@
 #include "support.h"
 
 int main() {
-  MockIC mock_ic(true);
+  MockIC mock_ic(false); // go on after a failed test
   native::setup(mock_ic, "test/mail-sender-test.did");
   mock_ic.run_test("init", canister_init, "4449444c0000", "", false,
                    native::CONTROLLER);
@@ -14,5 +14,6 @@ int main() {
   test_controllers(mock_ic);
   test_keys(mock_ic);
   test_mails(mock_ic);
-  return mock_ic.test_summary();
+  const int failed = mock_ic.test_summary();
+  return failed + native::failed_checks() == 0 ? 0 : 1;
 }

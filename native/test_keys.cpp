@@ -41,13 +41,13 @@ void test_keys(MockIC &) {
     const std::string test = "a key that works is used";
     amazon_says(200, k_account);
     expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"), "is in use");
+    const std::string request = last_request();
     const std::string now = CALL(test, status, "()");
     expect(test, now, "used = true");
     expect(test, now, "due = false");
     expect(test, now, "sandbox = opt false");
     expect(test, now, "HEALTHY");
     expect(test, now, "limit_today = 800"); // 80% of Amazon's 1000
-    const std::string request = last_request();
     expect(test, request, "https://email.us-east-2.api.aws/v2/email/account");
     expect(test, request, "Credential=" + KEY_ID + "/");
     expect(test, request, "/us-east-2/ses/aws4_request");

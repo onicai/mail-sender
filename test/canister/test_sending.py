@@ -27,11 +27,11 @@ def server() -> Iterator[FakeAmazon]:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def canister(server: FakeAmazon, network: str, identity: str) -> None:
+def canister(server: FakeAmazon, network: str, identity: str, principal: str) -> None:
     icp("deploy", CANISTER, "--mode", "reinstall", "--yes", identity=identity)
     icp("canister", "top-up", "--amount", "20t", CANISTER, identity=identity)
     # A mail server is a canister; here the test's own identity stands in
-    me = icp("identity", "principal", identity=identity).strip()
+    me = principal.strip()
     call("dev_server", f'("{server.url}")')
     call(
         "set_customer", f'(principal "{me}", record {{ trusted = true; per_day = 0 }})'

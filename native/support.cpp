@@ -17,13 +17,14 @@ MockIC *g_mock_ic = nullptr;
 std::string g_did;
 std::filesystem::path g_dir; // this run's, removed at exit
 std::string g_said;
+int g_failed = 0;
 
 const char *const k_ic = "aaaaa-aa";
 const char *const k_outcall = "http_request";
 
+// A test that can't go on
 [[noreturn]] void fail(const std::string &test, const std::string &why) {
   std::cout << "\nTest: '" << test << "' Failed\n" << why << '\n';
-  g_mock_ic->test_summary();
   std::exit(1);
 }
 
@@ -91,7 +92,15 @@ void traps(const std::string &test, Method fn, const std::string &method,
 }
 
 void check(const std::string &test, bool ok, const std::string &why) {
-  if (!ok) fail(test, why);
+  if (ok) return;
+  ++g_failed;
+  std::cout << "\nCHECK FAILED: " << test << "\n"
+            << why.substr(0, 5000) << '\n';
+}
+
+int failed_checks() {
+  std::cout << "\nFailed checks: " << g_failed << '\n';
+  return g_failed;
 }
 
 void expect(const std::string &test, const std::string &text,

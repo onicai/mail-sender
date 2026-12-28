@@ -38,12 +38,14 @@ std::string encoded(const std::string &test, const std::string &method,
 std::string decoded(const std::string &test, const std::string &method,
                     const std::string &reply);
 
-// Ends the run, failed, unless `ok`
+// Unless `ok`, the run fails at its end, so that one run shows all failures
 void check(const std::string &test, bool ok, const std::string &why);
 void expect(const std::string &test, const std::string &text,
             const std::string &part);
 void expect_not(const std::string &test, const std::string &text,
                 const std::string &part);
+
+int failed_checks();
 
 // What every HTTPS outcall gets from now on
 void amazon_says(int status, const std::string &body,
