@@ -117,15 +117,6 @@ void tell(const Mail &mail, const std::string &kind,
                 now());
 }
 
-void went_twice(int64_t id) {
-  if (database::run("UPDATE mails SET twice = 1 WHERE id = ? AND twice = 0",
-                    id) == 0)
-    return;
-  database::log("mail " + std::to_string(id) + " went twice");
-  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
-                             std::to_string(twice()) + ".");
-}
-
 std::string incident(const Mail &mail, const std::string &kind,
                      const std::string &id) {
   return kind + " " + std::to_string(mail.id) + " " + id.substr(0, 128);
@@ -138,6 +129,7 @@ void left(const Mail &mail, const std::string &amazon_id) {
                 now(), mail.id);
   numbered(mail.id, amazon_id);
   if (mail.state == "open") {
+    if (left_before(mail.id) != 0) went_twice(mail.id);
     database::run("UPDATE mails SET state = 'sent', ended_ns = ? WHERE id = ?",
                   now(), mail.id);
     // The call that sent it still waits, or its answer said "sending"
@@ -151,11 +143,12 @@ void left(const Mail &mail, const std::string &amazon_id) {
       if (database::run("UPDATE OR IGNORE mails SET state = 'sent', outbox_id "
                         "= ? WHERE id = ?",
                         mail.outbox_id, mail.id) == 0) {
-        // The mail server brought it again already
+        // The mail server brought it again already. One that is still open
+        // decides when it ends.
         database::run("UPDATE mails SET state = 'sent' WHERE id = ?", mail.id);
         if (database::number(
                 "SELECT COUNT(*) FROM mails WHERE canister = ? AND "
-                "outbox_id = ? AND state IN ('open', 'sent')",
+                "outbox_id = ? AND state = 'sent'",
                 mail.canister, mail.outbox_id) != 0)
           went_twice(mail.id);
       }
@@ -447,6 +440,24 @@ void numbered(int64_t id, const std::string &amazon_id) {
                        "<> ?",
                        id, amazon_id) != 0)
     went_twice(id);
+}
+
+void went_twice(int64_t id) {
+  if (database::run("UPDATE mails SET twice = 1 WHERE id = ? AND twice = 0",
+                    id) == 0)
+    return;
+  database::log("mail " + std::to_string(id) + " went twice");
+  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
+                             std::to_string(twice()) + ".");
+}
+
+int64_t left_before(int64_t id) {
+  // A try in vain has the number, a slash and its own id; 0 comes after a slash
+  return database::number(
+      "SELECT COALESCE(MAX(e.id), 0) FROM mails m JOIN mails e ON e.canister = "
+      "m.canister AND e.outbox_id > m.outbox_id || '/' AND e.outbox_id < "
+      "m.outbox_id || '0' AND e.state = 'sent' WHERE m.id = ?",
+      id);
 }
 
 int64_t twice() {

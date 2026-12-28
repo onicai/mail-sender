@@ -25,6 +25,11 @@ bool take(const std::string &message);
 // mail mean that it went twice.
 void numbered(int64_t id, const std::string &amazon_id);
 
+// An earlier try of the open mail `id` that left, though its answer said no. 0
+// for none.
+int64_t left_before(int64_t id);
+void went_twice(int64_t id);
+
 // In the last 7 days
 int64_t twice(); // mails that went twice
 // Mails that Amazon took by the answer to us, without a report within the hour

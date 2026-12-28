@@ -291,25 +291,40 @@ const char *const k_not_now = "The mail provider does not take mail at the "
                               "moment.";
 
 void end(int64_t id, const char *state, const std::string &reason) {
+  if (std::string(state) == "sent" && reports::left_before(id) != 0)
+    reports::went_twice(id);
   database::run("UPDATE mails SET state = ?, reason = ?, ended_ns = ? "
                 "WHERE id = ? AND state = 'open'",
                 state, reason, now(), id);
 }
 
+// What the mail server hears of a try that did not leave, once its number is
+// free. When an earlier one did leave, that one gets the number: the mail is
+// sent, and must not come again.
+Status not_sent(int64_t before, const std::string &reason) {
+  if (before == 0) return {"later", reason};
+  database::run("UPDATE mails SET outbox_id = substr(outbox_id, 1, "
+                "instr(outbox_id, '/') - 1) WHERE id = ?",
+                before);
+  return {"sent", ""};
+}
+
 // Amazon did not take it, and it is certainly not sent. Its number is free again,
 // and the row stays as one more try in vain: no outbox id has a slash in it.
 Status in_vain(int64_t id, const std::string &reason) {
+  const int64_t before = reports::left_before(id);
   database::run("UPDATE mails SET state = 'later', recipients = 0, outbox_id = "
                 "outbox_id || '/' || id, ended_ns = ? "
                 "WHERE id = ? AND state = 'open'",
                 now(), id);
-  return {"later", reason};
+  return not_sent(before, reason);
 }
 
 // Certainly not sent, and nothing was tried: as if it had never come
 Status later(int64_t id, const std::string &reason) {
+  const int64_t before = reports::left_before(id);
   database::run("DELETE FROM mails WHERE id = ? AND state = 'open'", id);
-  return {"later", reason};
+  return not_sent(before, reason);
 }
 
 struct Verdict {
