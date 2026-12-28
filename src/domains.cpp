@@ -205,22 +205,30 @@ void save(const Domain &d, int64_t next_ns) {
                 d.state, d.problem, d.proved_ns, d.records_ns, d.placed, now(),
                 next_ns, d.name, d.canister);
   if (is)
-    database::run("UPDATE domains SET alive_ns = ? WHERE name = ? AND "
-                  "canister = ?",
+    database::run("UPDATE domains SET alive_ns = ?, worked = 1 WHERE name = ? "
+                  "AND canister = ?",
                   now(), d.name, d.canister);
   if (was != is)
     database::log(d.canister + (is ? " may send for " : " may not send for ") +
                   d.name + (is ? "" : ": " + d.state));
 }
 
-IC_Task<void> look(std::string name, std::string canister) {
+// What decides where the domains are, also when a part of it is missing
+std::string setup() {
+  const Settings s = settings::get();
+  return s.region + " " + s.account + " " + s.configuration_set;
+}
+
+// `round` is when the round began: a later one can be running by the end
+IC_Task<void> look(std::string name, std::string canister, int64_t round) {
+  const std::string before = setup();
   // A day later even when this traps; and it is not picked again meanwhile
   database::run(
       "UPDATE domains SET next_ns = ? WHERE name = ? AND canister = ?",
       now() + k_day_ns, name, canister);
   const customers::Admitted admitted = co_await customers::admit(canister);
   std::optional<Domain> d = find(name, canister);
-  if (!d) co_return;
+  if (!d || g_running_since != round) co_return;
   if (admitted == customers::Admitted::No) {
     d->state = "refused";
     d->problem = "This mail server is not one of those that may send this way.";
@@ -280,11 +288,13 @@ IC_Task<void> look(std::string name, std::string canister) {
     }
   }
 
+  // What it read can be old by now
+  if (g_running_since != round) co_return;
   if (ours) {
     d->proved_ns = now();
     // At once: only one mail server gets the domain's mail
     database::run(
-        "UPDATE domains SET proved_ns = 0, "
+        "UPDATE domains SET proved_ns = 0, worked = 0, "
         "problem = CASE state WHEN 'ready' THEN "
         "'The domain names another mail server now.' ELSE problem END, "
         "state = CASE state WHEN 'ready' THEN 'website' ELSE state END "
@@ -292,6 +302,9 @@ IC_Task<void> look(std::string name, std::string canister) {
         name, canister);
   } else if (named.answered && !named.canister.empty()) {
     d->proved_ns = 0;
+    database::run(
+        "UPDATE domains SET worked = 0 WHERE name = ? AND canister = ?", name,
+        canister);
   }
 
   const bool proved = now() - d->proved_ns < k_patience_ns;
@@ -320,9 +333,9 @@ IC_Task<void> look(std::string name, std::string canister) {
   } else {
     d->state = "ready";
   }
-  const bool unclear =
-      !trouble.empty() || !named.answered || placed != ses::where();
-  save(*d, now() + (unclear ? k_again_ns : k_day_ns));
+  const bool unclear = !trouble.empty() || !named.answered;
+  // At once when a controller changed it meanwhile
+  save(*d, setup() != before ? 0 : now() + (unclear ? k_again_ns : k_day_ns));
 }
 
 // Ends what let_send began, for every tenant. Replies what went wrong, or empty.
@@ -408,7 +421,7 @@ IC_Async work() {
       name = query.text(0);
       canister = query.text(1);
     }
-    co_await look(name, canister);
+    co_await look(name, canister, mine);
     // It took too long, and another round began
     if (g_running_since != mine) co_return;
   }
@@ -427,7 +440,7 @@ std::string want(const std::string &name, const std::string &canister) {
         // Never one that worked, and has only a problem now
         database::run("DELETE FROM domains WHERE canister = ?1 AND name = "
                       "(SELECT name FROM domains WHERE canister = ?1 AND "
-                      "proved_ns = 0 ORDER BY alive_ns LIMIT 1)",
+                      "worked = 0 ORDER BY alive_ns LIMIT 1)",
                       canister) == 0)
       return "This mail server sends for too many domains already.";
     database::run("INSERT INTO domains(name, canister, state) "

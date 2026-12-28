@@ -516,8 +516,14 @@ void test_daily_look() {
 
 void test_too_many() {
   const std::string test = "five domains for a customer, and five new a day";
-  // This one was the customer's already: it is not the one that goes
+  // This one worked before: it is not the one that goes
   g_world.files["n1.example"] = SECOND;
+  g_world.dkim("n1.example");
+  g_world.verified.insert("n1.example");
+  look(test, SECOND, "n1.example");
+  is(test, look(test, SECOND, "n1.example"), "ready");
+  g_world.verified.erase("n1.example");
+  is(test, look(test, SECOND, "n1.example"), "records");
   for (int i = 1; i <= 8; ++i)
     look(test, SECOND, "n" + std::to_string(i) + ".example");
   const long made = std::count_if(
@@ -634,7 +640,7 @@ void test_the_manager(MockIC &mock_ic) {
       more.push_back(mock_ic.start_call(
           test, relaySend, native::encoded(test, "relaySend", mail), who));
     }
-    expect(test, said(more.back()), "later");
+    expect(test, said(more.back()), "not clear yet");
     mock_ic.drain();
     expect(test, said(first), "not clear yet");
     const auto third = mock_ic.start_call(test, relaySend, args, who);
@@ -743,6 +749,10 @@ void test_domains(MockIC &mock_ic) {
   customer(test, SECOND);
   set(test, "account", "");
   set(test, "configuration_set", "");
+  // Those of the other tests go
+  for (int i = 0; i < 5; ++i)
+    CALL(test, dev_work, "()");
+  g_world.asked.clear();
   test_the_way_to_ready();
   test_somebody_elses();
   test_daily_look();

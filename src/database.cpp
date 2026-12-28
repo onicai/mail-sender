@@ -48,6 +48,7 @@ CREATE TABLE domains(
   proved_ns INTEGER NOT NULL DEFAULT 0,  -- when the domain last named it
   records_ns INTEGER NOT NULL DEFAULT 0, -- when the DKIM records were there
   placed TEXT NOT NULL DEFAULT '', -- the ses::where() where it may send
+  worked INTEGER NOT NULL DEFAULT 0, -- 1: was ready, and is still its own
   alive_ns INTEGER NOT NULL DEFAULT 0,  -- when it was last ready or asked for
   asked_ns INTEGER NOT NULL DEFAULT 0,  -- when a look was last asked for
   looked_ns INTEGER NOT NULL DEFAULT 0,

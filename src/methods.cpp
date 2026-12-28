@@ -72,7 +72,7 @@ CandidTypeRecord customer_value(const Customer &c, uint64_t used,
   r.append("canister", CandidTypePrincipal{c.canister});
   r.append("since_ns", nat(c.since_ns));
   r.append("by_hand", CandidTypeBool{c.by_hand});
-  r.append("dropped", CandidTypeBool{!c.by_hand && c.checked_ns == 0});
+  r.append("dropped", CandidTypeBool{customers::dropped(c)});
   r.append("trusted", CandidTypeBool{c.trusted});
   r.append("per_day", CandidTypeNat64{c.per_day});
   r.append("people", CandidTypeNat64{c.people});

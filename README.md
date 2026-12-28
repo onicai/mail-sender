@@ -14,7 +14,7 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 A mail server may send for a domain when all of these hold. The canister looks when the mail server asks, and each day.
 
 1. **It is a customer:** a controller added it with `set_customer`, or the manager says that it is one of our deployments. One that the manager gives up may not send, but stays in the list: a stop still holds when it comes back.
-2. **The domain names it:** `https://<domain>/.well-known/ic-smtp-canister-id` holds its id. All nodes of the network read the file and must agree. When it names another mail server, sending stops at once; when it can't be read, after 3 days.
+2. **The domain names it:** `https://<domain>/.well-known/ic-smtp-canister-id` holds its id. All nodes of the network read the file and must agree. When it names another mail server, sending stops at once; when it is gone or can't be read, after 3 days.
 3. **The three DKIM records are there,** and Amazon found them.
 
 The other records are only advised. After 30 days without a reason to stay, the domain's place at Amazon is deleted. So never use the canister's account at Amazon for a domain that was set up there by hand and that a mail server also asks for.
@@ -31,9 +31,9 @@ The addresses of a bounce or a complaint are kept until the mail server took the
 
 ## What it promises, and what it can't
 
-- **Our code sends a mail once.** After a timeout or an error at Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered.
+- **Our code sends a mail once.** After a timeout or an unclear answer of Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered. When Amazon clearly refuses a mail for now, such as when it is too busy, the mail server hears "later" and may ask again.
 - **A mail can still go twice, rarely.** When a connection fails, the network's own code repeats the request.
-- **One node sees each request and gives the answer.** It could read the mail and lie about the answer. It never sees the key, only a signature that is good for this request and a few minutes.
+- **One node sees each request and gives the answer.** It could read the mail and lie about the answer, also so that a mail goes twice. It never sees the key, only a signature that is good for this request and a few minutes.
 - **The key to Amazon is in the canister's memory.** No method gives it back, and it is in no log or error text. On its way in, the network's entry server and the nodes of the subnet can read it. The canister's controllers could reach it with other code or a snapshot, and so could whoever breaks into a node of the subnet.
 
 ## The code
