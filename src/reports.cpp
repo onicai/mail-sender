@@ -117,6 +117,27 @@ void tell(const Mail &mail, const std::string &kind,
                 now());
 }
 
+void went_twice(int64_t id) {
+  if (database::run("UPDATE mails SET twice = 1 WHERE id = ? AND twice = 0",
+                    id) == 0)
+    return;
+  database::log("mail " + std::to_string(id) + " went twice");
+  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
+                             std::to_string(twice()) + ".");
+}
+
+// Whether a try of the mail left, other than `id`
+bool tries_left(const std::string &canister, const std::string &outbox_id,
+                int64_t id) {
+  // A try in vain has the mail's number, a slash and its own id. The character
+  // after the slash is 0.
+  return database::number(
+             "SELECT COUNT(*) FROM mails WHERE state = 'sent' AND canister = ?1 "
+             "AND id <> ?3 AND (outbox_id = ?2 OR (outbox_id > ?2 || '/' AND "
+             "outbox_id < ?2 || '0'))",
+             canister, outbox_id, id) != 0;
+}
+
 std::string incident(const Mail &mail, const std::string &kind,
                      const std::string &id) {
   return kind + " " + std::to_string(mail.id) + " " + id.substr(0, 128);
@@ -129,9 +150,9 @@ void left(const Mail &mail, const std::string &amazon_id) {
                 now(), mail.id);
   numbered(mail.id, amazon_id);
   if (mail.state == "open") {
-    if (left_before(mail.id) != 0) went_twice(mail.id);
     database::run("UPDATE mails SET state = 'sent', ended_ns = ? WHERE id = ?",
                   now(), mail.id);
+    count_twice(mail.id);
     // The call that sent it still waits, or its answer said "sending"
     if (mail.doubt) tell(mail, "sent", {}, "", now());
   } else if (mail.state == "later" ||
@@ -140,18 +161,8 @@ void left(const Mail &mail, const std::string &amazon_id) {
                                incident(mail, "rejected", "")) == 0)) {
     // The mail server must not bring it again, if it is not too late
     if (mail.state == "later") {
-      if (database::run("UPDATE OR IGNORE mails SET state = 'sent', outbox_id "
-                        "= ? WHERE id = ?",
-                        mail.outbox_id, mail.id) == 0) {
-        // The mail server brought it again already. One that is still open
-        // decides when it ends.
-        database::run("UPDATE mails SET state = 'sent' WHERE id = ?", mail.id);
-        if (database::number(
-                "SELECT COUNT(*) FROM mails WHERE canister = ? AND "
-                "outbox_id = ? AND state = 'sent'",
-                mail.canister, mail.outbox_id) != 0)
-          went_twice(mail.id);
-      }
+      database::run("UPDATE mails SET state = 'sent' WHERE id = ?", mail.id);
+      count_twice(mail.id);
       tell(mail, "sent", {}, "", now());
     }
     database::log("Amazon took mail " + std::to_string(mail.id) +
@@ -442,22 +453,19 @@ void numbered(int64_t id, const std::string &amazon_id) {
     went_twice(id);
 }
 
-void went_twice(int64_t id) {
-  if (database::run("UPDATE mails SET twice = 1 WHERE id = ? AND twice = 0",
-                    id) == 0)
-    return;
-  database::log("mail " + std::to_string(id) + " went twice");
-  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
-                             std::to_string(twice()) + ".");
+bool any_left(const std::string &canister, const std::string &outbox_id) {
+  return tries_left(canister, outbox_id, 0);
 }
 
-int64_t left_before(int64_t id) {
-  // A try in vain has the number, a slash and its own id; 0 comes after a slash
-  return database::number(
-      "SELECT COALESCE(MAX(e.id), 0) FROM mails m JOIN mails e ON e.canister = "
-      "m.canister AND e.outbox_id > m.outbox_id || '/' AND e.outbox_id < "
-      "m.outbox_id || '0' AND e.state = 'sent' WHERE m.id = ?",
-      id);
+void count_twice(int64_t id) {
+  std::string canister, outbox_id;
+  {
+    Query query("SELECT canister, outbox_id FROM mails WHERE id = ?", id);
+    if (!query.next()) return;
+    canister = query.text(0);
+    outbox_id = query.text(1).substr(0, query.text(1).find('/'));
+  }
+  if (tries_left(canister, outbox_id, id)) went_twice(id);
 }
 
 int64_t twice() {

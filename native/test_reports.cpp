@@ -329,17 +329,19 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     work(test);
     check(test, told(mock_ic).empty(), "it was told again");
   }
-  for (const bool again : {false, true}) {
+  int went = 2;
+  for (const std::string second : {"is not sent", "is sent", "is in doubt"}) {
     const std::string test =
-        std::string("a report on the first try while the second is open, ") +
-        (again ? "which is sent" : "which is not");
+        "a report on the first try while the second is open, which " + second;
     g_amazon.send_status = 429;
     const Sent mail = send(test);
     g_amazon.send_status = 200;
     // The answer to the second try comes only with drain()
     outcall::set_answerer(nullptr);
-    if (again) amazon_says(200, R"({"MessageId":"0100-second"})");
-    else amazon_says(429, "{}", "TooManyRequestsException");
+    if (second == "is sent") amazon_says(200, R"({"MessageId":"0100-second"})");
+    else if (second == "is not sent")
+      amazon_says(429, "{}", "TooManyRequestsException");
+    else amazon_says(500, "{}", "InternalFailure");
     mock_ic.set_auto_drain(false);
     const auto call = mock_ic.start_call(
         test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
@@ -347,17 +349,32 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     outcall::set_answerer(answer);
     g_amazon.queue = {event(mail, "Send")};
     work(test);
-    expect(test, now(test), "twice = 2");
+    expect(test, now(test), "twice = " + std::to_string(went));
     mock_ic.drain();
     mock_ic.set_auto_drain(true);
     expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
            "{ sent }");
-    expect(test, now(test), again ? "twice = 3" : "twice = 2");
+    if (second == "is sent") ++went;
+    expect(test, now(test), "twice = " + std::to_string(went));
     // It stays sent
     g_amazon.message_id = "0100-third";
     expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
            "variant { sent }");
-    expect(test, now(test), again ? "twice = 3" : "twice = 2");
+    expect(test, now(test), "twice = " + std::to_string(went));
+  }
+  CALL("the gate opens", test_key, "(\"" + KEY_ID + "\")");
+  {
+    const std::string test = "two tries left, though both answers said later";
+    g_amazon.send_status = 429;
+    const Sent one = send(test);
+    CALL(test, relaySend, mail_of(one.outbox_id), MAIL_SERVER);
+    g_amazon.send_status = 200;
+    Sent two = one;
+    two.id = std::to_string(std::stoll(one.id) + 1);
+    two.amazon_id = "0100-two";
+    g_amazon.queue = {event(one, "Send"), event(two, "Send")};
+    work(test);
+    expect(test, now(test), "twice = " + std::to_string(went + 1));
   }
   {
     const std::string test = "a mail without a report raises an alarm";
