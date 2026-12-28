@@ -34,7 +34,8 @@ type RelayRecord = record {
 };
 
 type RelayDomain = record {
-  ready : bool; // a mail from this domain would go out now
+  // A mail from this domain can go out, unless all sending waits at the moment
+  ready : bool;
   // ready, preparing: the records are not known yet, website: the domain does
   // not name this mail server, records: one is missing, paused, or refused
   state : text;

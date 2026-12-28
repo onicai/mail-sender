@@ -23,7 +23,8 @@ struct Customer {
 
 namespace customers {
 
-// Whether the manager gave it up. It then may not send.
+// Whether the manager gave it up, or there is no manager any more. It then may
+// not send.
 bool dropped(const Customer &customer);
 
 std::optional<Customer> find(const std::string &canister);

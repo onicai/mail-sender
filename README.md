@@ -61,7 +61,7 @@ Take the wasm of the `reproducible-build` job of `main`'s last run, and compare 
 
 1. Create the canister on the confidential subnet, with only our controllers, and leave the visibility of its log, status and snapshots at "controllers".
 2. Install the wasm. It takes no argument. Nothing can be sent yet.
-3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records.
+3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records. What the canister made at the old place stays there: delete those identities and tenants at Amazon by hand.
 4. Hand in the key: `scripts/hand-in-key.sh <canister id> <identity>`. It asks for the key at the keyboard, so that the secret is in no file, no command line and no history.
 5. Look at `status`.
 
