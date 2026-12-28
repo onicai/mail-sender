@@ -64,6 +64,7 @@ def check_signature(
 
 
 def check_date(at: str, date: str) -> None:
+    """Raises Refusal unless the time is one of now, on this date"""
     try:
         made = calendar.timegm(time.strptime(at, "%Y%m%dT%H%M%SZ"))
     except ValueError:
