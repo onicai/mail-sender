@@ -27,6 +27,8 @@ struct Amazon {
   bool queue_answers = true;
   std::string message_id = "0100-a";
   int send_status = 200;
+  int alarm_status = 200;
+  int account_status = 200;
   std::string review = "HEALTHY";
   std::vector<std::string> alarms;
   int removed = 0;
@@ -64,10 +66,12 @@ answer(const IC_HttpOutcallRequest &request) {
                            g_amazon.queue.begin() + static_cast<long>(n));
     }
   } else if (request.url.find("/v2/email/account") != std::string::npos) {
+    out.status = static_cast<__uint128_t>(g_amazon.account_status);
     text = R"({"SendingEnabled":true,"ProductionAccessEnabled":true,)"
            R"("EnforcementStatus":")" +
            g_amazon.review + R"(","SendQuota":{"Max24HourSend":100000}})";
   } else if (body.find(FROM) != std::string::npos) {
+    out.status = static_cast<__uint128_t>(g_amazon.alarm_status);
     g_amazon.alarms.push_back(body);
   } else {
     out.status = static_cast<__uint128_t>(g_amazon.send_status);
@@ -75,6 +79,12 @@ answer(const IC_HttpOutcallRequest &request) {
   }
   out.body.assign(text.begin(), text.end());
   return out;
+}
+
+bool alarmed(const std::string &text) {
+  return std::any_of(
+      g_amazon.alarms.begin(), g_amazon.alarms.end(),
+      [&](const auto &one) { return one.find(text) != std::string::npos; });
 }
 
 void later(const std::string &test, int seconds) {
@@ -89,20 +99,23 @@ struct Sent {
   std::string reply;
 };
 
+std::string mail_of(const std::string &outbox_id, int people = 1) {
+  std::string to;
+  for (int i = 0; i < people; ++i)
+    to += "\"p" + std::to_string(i) + "@there.example\"; ";
+  return "(record { outboxId = \"" + outbox_id +
+         "\"; fromUsername = \"alice\"; to = vec { " + to +
+         " }; cc = vec {}; bcc = vec {}; subject = \"s\"; htmlBody = \"h\"; "
+         "attachments = vec {}; domain = opt \"reports.example\"; people = "
+         "null })";
+}
+
 Sent send(const std::string &test, int people = 1) {
   Sent out;
   out.outbox_id = std::to_string(++g_outbox);
   out.amazon_id = g_amazon.message_id = "0100-" + out.outbox_id;
-  std::string to;
-  for (int i = 0; i < people; ++i)
-    to += "\"p" + std::to_string(i) + "@there.example\"; ";
-  out.reply = CALL(test, relaySend,
-                   "(record { outboxId = \"" + out.outbox_id +
-                       "\"; fromUsername = \"alice\"; to = vec { " + to +
-                       " }; cc = vec {}; bcc = vec {}; subject = \"s\"; "
-                       "htmlBody = \"h\"; attachments = vec {}; domain = opt "
-                       "\"reports.example\"; people = null })",
-                   MAIL_SERVER);
+  out.reply =
+      CALL(test, relaySend, mail_of(out.outbox_id, people), MAIL_SERVER);
   const std::string all = native::call(test, mails_list, "mails",
                                        "(record { before = null; limit = 1 })");
   const size_t at = all.find(" id = ") + 6;
@@ -131,10 +144,11 @@ std::string bounce(const Sent &mail, const std::string &feedback,
           R"(,"diagnosticCode":"smtp; 550 <p0@there.example> unknown"}]})");
 }
 
-std::string complaint(const Sent &mail, const std::string &feedback) {
+std::string complaint(const Sent &mail, const std::string &feedback,
+                      const std::string &more = "") {
   return event(mail, "Complaint",
-               R"(,"complaint":{"feedbackId":")" + feedback +
-                   R"(","complainedRecipients":[{"emailAddress":)"
+               R"(,"complaint":{"feedbackId":")" + feedback + "\"" + more +
+                   R"(,"complainedRecipients":[{"emailAddress":)"
                    R"("p0@there.example"}]})");
 }
 
@@ -278,17 +292,11 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     work(test);
     const std::string report = told(mock_ic);
     expect(test, report, "sent");
-    expect(test, report, "\"" + mail.outbox_id + "\"");
-    check(test, !g_amazon.alarms.empty(), "no alarm");
-    expect(test, g_amazon.alarms.back(), "refused");
-    expect(test,
-           CALL(test, relaySend,
-                "(record { outboxId = \"" + mail.outbox_id +
-                    "\"; fromUsername = \"alice\"; to = vec { "
-                    "\"p0@there.example\" }; cc = vec {}; bcc = vec {}; "
-                    "subject = \"s\"; htmlBody = \"h\"; attachments = vec {}; "
-                    "domain = opt \"reports.example\"; people = null })",
-                MAIL_SERVER),
+    // In Candid its length stands before it: nothing hangs on to it
+    expect(test, report, "\x05" + mail.outbox_id);
+    work(test);
+    check(test, alarmed("refused"), "no alarm");
+    expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
            "variant { sent }");
   }
   {
@@ -301,15 +309,33 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     g_amazon.queue = both;
     work(test);
     expect(test, now(test), "twice = 1");
-    check(test, !g_amazon.alarms.empty(), "no alarm");
-    expect(test, g_amazon.alarms.back(), "went out twice");
+    work(test);
+    check(test, alarmed("went out twice"), "no alarm");
+  }
+  {
+    const std::string test =
+        "it left, the answer said later, and it came again";
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    g_amazon.send_status = 200;
+    g_amazon.message_id = "0100-again";
+    expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
+           "variant { sent }");
+    g_amazon.queue = {event(mail, "Send")};
+    work(test);
+    expect(test, now(test), "twice = 2");
+    expect(test, told(mock_ic), mail.outbox_id);
+    g_amazon.queue = {event(mail, "Delivery")};
+    work(test);
+    check(test, told(mock_ic).empty(), "it was told again");
   }
   {
     const std::string test = "a mail without a report raises an alarm";
     send(test);
     later(test, 7200);
     work(test);
-    expect(test, g_amazon.alarms.back(), "no report");
+    work(test);
+    check(test, alarmed("no report"), "no alarm");
   }
 }
 
@@ -322,9 +348,12 @@ void test_pausing(MockIC &mock_ic) {
          "(principal \"" + MAIL_SERVER + "\", \"reports.example\", \"ready\")");
     CALL(test, allow_sending, who);
   };
+  std::vector<Sent> old;
   {
     const std::string test = "five hard bounces pause a customer";
     fresh(test);
+    for (int i = 0; i < 6; ++i)
+      old.push_back(send(test));
     for (int i = 0; i < 4; ++i)
       g_amazon.queue.push_back(bounce(send(test), "g" + std::to_string(i)));
     // Amazon knew this one, and a full mailbox: neither counts
@@ -339,7 +368,9 @@ void test_pausing(MockIC &mock_ic) {
     const std::string reply = send(test).reply;
     expect(test, reply, "later");
     expect(test, reply, "too many of its mails came back");
-    expect(test, g_amazon.alarms.back(), MAIL_SERVER);
+    for (int i = 0; i < 3; ++i)
+      work(test);
+    check(test, alarmed(MAIL_SERVER + " is paused"), "no alarm");
   }
   {
     const std::string test = "once allowed again, the old ones don't count";
@@ -347,6 +378,9 @@ void test_pausing(MockIC &mock_ic) {
     CALL(test, allow_sending, who);
     later(test, 1);
     g_amazon.queue = {bounce(send(test), "g6")};
+    // Mail from before, whose bounces come late
+    for (const Sent &mail : old)
+      g_amazon.queue.push_back(bounce(mail, "late"));
     work(test);
     expect(test, send(test).reply, "variant { sent }");
   }
@@ -366,6 +400,12 @@ void test_pausing(MockIC &mock_ic) {
     g_amazon.queue = {complaint(send(test), "c1")};
     work(test);
     expect(test, told(mock_ic), "complained");
+    g_amazon.queue = {
+        complaint(send(test), "c3", R"(,"complaintFeedbackType":"not-spam")"),
+        complaint(send(test), "c4",
+                  R"(,"complaintSubType":"OnAccountSuppressionList")")};
+    work(test);
+    expect(test, send(test).reply, "variant { sent }");
     g_amazon.queue = {complaint(send(test), "c2")};
     work(test);
     expect(test, send(test).reply, "marked its mail as spam");
@@ -391,7 +431,7 @@ void test_bringing(MockIC &mock_ic) {
   waiting(test, "0");
 }
 
-void test_queue_and_account() {
+void test_queue_and_account(MockIC &mock_ic) {
   {
     const std::string test = "without mail the queue is read every 10 minutes";
     later(test, 2 * k_day);
@@ -412,6 +452,82 @@ void test_queue_and_account() {
         test, log_lines, "log", "(record { before = null; limit = 20 })");
     expect(test, all, "PROBATION");
     g_amazon.review = "HEALTHY";
+    later(test, k_day);
+    work(test);
+  }
+  {
+    const std::string test = "a controller hears of a review first";
+    for (int i = 0; i < 4; ++i)
+      work(test); // sends what still waits
+    g_amazon.alarms.clear();
+    g_amazon.review = "PROBATION";
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    work(test);
+    work(test);
+    check(test, alarmed("PROBATION"), "no alarm");
+    g_amazon.review = "HEALTHY";
+  }
+  {
+    const std::string test = "too many questions close nothing";
+    g_amazon.account_status = 429;
+    later(test, 3700);
+    work(test);
+    expect(test, now(test), "waiting = \"\"");
+    g_amazon.account_status = 200;
+  }
+  CALL("a ready domain", dev_domain,
+       "(principal \"" + MAIL_SERVER + "\", \"reports.example\", \"ready\")");
+  {
+    const std::string test = "after trouble it asks, also without new mail";
+    g_amazon.send_status = 500;
+    expect(test, send(test).reply, "sending");
+    g_amazon.send_status = 200;
+    expect_not(test, now(test), "waiting = \"\"");
+    work(test);
+    expect(test, now(test), "waiting = \"\"");
+  }
+  {
+    const std::string test = "an answer from before the trouble opens nothing";
+    later(test, 3700);
+    g_amazon.send_status = 500;
+    const std::string args =
+        encoded(test, "relaySend", mail_of(std::to_string(++g_outbox)));
+    mock_ic.set_auto_drain(false);
+    mock_ic.start_call(test, relaySend, args, MAIL_SERVER);
+    CALL(test, dev_work, "()"); // the hourly question
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    g_amazon.send_status = 200;
+    expect(test, now(test), "waiting = \"no clear answer to mail");
+    work(test);
+    expect(test, now(test), "waiting = \"\"");
+  }
+  {
+    const std::string test = "a queue that can't be read raises an alarm";
+    g_amazon.queue_answers = false;
+    work(test);
+    later(test, 3700);
+    for (int i = 0; i < 4; ++i)
+      work(test);
+    check(test, alarmed("reports can't be read"), "no alarm");
+    g_amazon.queue_answers = true;
+  }
+  {
+    const std::string test = "an alarm that Amazon refuses is sent later";
+    later(test, 2 * k_day);
+    g_amazon.alarms.clear();
+    g_amazon.alarm_status = 400;
+    for (int i = 0; i < 4; ++i)
+      work(test);
+    check(test, !g_amazon.alarms.empty(), "no alarm to test with");
+    const std::string refused =
+        g_amazon.alarms.empty() ? "?" : g_amazon.alarms.front();
+    g_amazon.alarms.clear();
+    g_amazon.alarm_status = 200;
+    later(test, 3700);
+    for (int i = 0; i < 4; ++i)
+      work(test);
+    check(test, alarmed(refused), "it is lost");
   }
   {
     const std::string test = "the key is due";
@@ -435,7 +551,8 @@ void test_queue_and_account() {
 void test_reports(MockIC &mock_ic) {
   outcall::set_answerer(answer);
   const std::string test = "a customer with reports";
-  later(test, 1000 * k_day);
+  // Past the time in a report below; the mock's clock starts near 1970
+  later(test, 20'600 * k_day);
   CALL(test, set_customer,
        "(principal \"" + MAIL_SERVER +
            "\", record { trusted = true; per_day = 100_000 })");
@@ -456,6 +573,6 @@ void test_reports(MockIC &mock_ic) {
   test_doubt_and_twice(mock_ic);
   test_pausing(mock_ic);
   test_bringing(mock_ic);
-  test_queue_and_account();
+  test_queue_and_account(mock_ic);
   outcall::set_answerer(nullptr);
 }

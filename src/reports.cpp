@@ -48,17 +48,23 @@ struct Mail {
   std::string outbox_id;
   std::string state;
   bool doubt;
+  int64_t created_ns;
 };
 
 std::optional<Mail> find(int64_t id, const std::string &canister) {
-  Query query("SELECT outbox_id, state, doubt FROM mails WHERE id = "
-              "? AND canister = ?",
-              id, canister);
+  Query query(
+      "SELECT outbox_id, state, doubt, created_ns FROM mails WHERE id = "
+      "? AND canister = ?",
+      id, canister);
   if (!query.next()) return std::nullopt;
   // A try in vain has its own number behind a slash
   const std::string number = query.text(0);
-  return Mail{id, canister, number.substr(0, number.find('/')), query.text(1),
-              query.integer(2) != 0};
+  return Mail{id,
+              canister,
+              number.substr(0, number.find('/')),
+              query.text(1),
+              query.integer(2) != 0,
+              query.integer(3)};
 }
 
 // When an event happened, from a time such as 2026-01-02T03:04:05.678Z. Now, for
@@ -111,6 +117,15 @@ void tell(const Mail &mail, const std::string &kind,
                 now());
 }
 
+void went_twice(int64_t id) {
+  if (database::run("UPDATE mails SET twice = 1 WHERE id = ? AND twice = 0",
+                    id) == 0)
+    return;
+  database::log("mail " + std::to_string(id) + " went twice");
+  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
+                             std::to_string(twice()) + ".");
+}
+
 std::string incident(const Mail &mail, const std::string &kind,
                      const std::string &id) {
   return kind + " " + std::to_string(mail.id) + " " + id.substr(0, 128);
@@ -133,9 +148,17 @@ void left(const Mail &mail, const std::string &amazon_id) {
                                incident(mail, "rejected", "")) == 0)) {
     // The mail server must not bring it again, if it is not too late
     if (mail.state == "later") {
-      database::run("UPDATE OR IGNORE mails SET state = 'sent', outbox_id = ? "
-                    "WHERE id = ?",
-                    mail.outbox_id, mail.id);
+      if (database::run("UPDATE OR IGNORE mails SET state = 'sent', outbox_id "
+                        "= ? WHERE id = ?",
+                        mail.outbox_id, mail.id) == 0) {
+        // The mail server brought it again already
+        database::run("UPDATE mails SET state = 'sent' WHERE id = ?", mail.id);
+        if (database::number(
+                "SELECT COUNT(*) FROM mails WHERE canister = ? AND "
+                "outbox_id = ? AND state IN ('open', 'sent')",
+                mail.canister, mail.outbox_id) != 0)
+          went_twice(mail.id);
+      }
       tell(mail, "sent", {}, "", now());
     }
     database::log("Amazon took mail " + std::to_string(mail.id) +
@@ -151,9 +174,9 @@ bool is_new(const Mail &mail, const std::string &kind, const std::string &id,
             size_t recipients) {
   return database::run(
              "INSERT OR IGNORE INTO incidents(id, canister, kind, recipients, "
-             "at_ns) VALUES(?, ?, ?, ?, ?)",
+             "mail_ns, at_ns) VALUES(?, ?, ?, ?, ?, ?)",
              incident(mail, kind, id), mail.canister, kind, recipients,
-             now()) != 0;
+             mail.created_ns, now()) != 0;
 }
 
 // Pauses the customer when too much of its mail bounces, or is called spam
@@ -165,8 +188,8 @@ void judge(const std::string &canister) {
   const auto count = [&](const char *kind) {
     return static_cast<uint64_t>(database::number(
         "SELECT COALESCE(SUM(recipients), 0) FROM incidents WHERE canister = ? "
-        "AND kind = ? AND at_ns > ?",
-        canister, kind, since));
+        "AND kind = ? AND at_ns > ? AND mail_ns > ?",
+        canister, kind, now() - k_week_ns, customer->forgiven_ns));
   };
   const uint64_t bounced = count("bounced");
   const uint64_t complained = count("complained");
@@ -230,8 +253,15 @@ void bounced(const Mail &mail, const json::Value &bounce) {
 void complained(const Mail &mail, const json::Value &complaint) {
   const std::vector<std::string> recipients =
       addresses(complaint["complainedRecipients"]);
+  // Somebody took the mail out of the spam folder
+  if (complaint["complaintFeedbackType"].text == "not-spam") return;
+  // Amazon knew of a complaint and did not even try: no new harm
+  const bool suppressed =
+      complaint["complaintSubType"].text.find("uppress") != std::string::npos;
   // Amazon names everybody at that provider, but one person complained
-  if (!is_new(mail, "complained", complaint["feedbackId"].text, 1)) return;
+  if (!is_new(mail, suppressed ? "soft" : "complained",
+              complaint["feedbackId"].text, 1))
+    return;
   tell(mail, "complained", recipients, "", moment(complaint["timestamp"].text));
   judge(mail.canister);
 }
@@ -362,7 +392,18 @@ IC_Async read_queue() {
   for (int i = 0; i < k_most_batches; ++i) {
     const std::optional<std::vector<queue::Message>> messages =
         co_await queue::receive();
-    if (!messages) break;
+    if (!messages) {
+      if (get_number("queue.failing_ns") == 0) {
+        set_number("queue.failing_ns", now());
+        database::log("the reports can't be read: " + queue::problem());
+      } else if (now() - get_number("queue.failing_ns") > 60 * k_minute_ns) {
+        alarms::raise("queue", "Amazon's reports can't be read for more than "
+                               "an hour: " +
+                                   queue::problem() + ".");
+      }
+      break;
+    }
+    set_number("queue.failing_ns", 0);
     if (get_number("queue.since_ns") == 0) set_number("queue.since_ns", now());
     set_number("queue.read_ns", now());
     if (messages->empty()) break;
@@ -402,14 +443,10 @@ void numbered(int64_t id, const std::string &amazon_id) {
   database::run(
       "UPDATE mails SET amazon_id = ? WHERE id = ? AND amazon_id = ''",
       amazon_id, id);
-  if (database::run(
-          "UPDATE mails SET twice = 1 WHERE id = ? AND amazon_id <> ? "
-          "AND twice = 0",
-          id, amazon_id) == 0)
-    return;
-  database::log("mail " + std::to_string(id) + " went twice");
-  alarms::raise("twice", "A mail went out twice. In the last 7 days: " +
-                             std::to_string(twice()) + ".");
+  if (database::number("SELECT COUNT(*) FROM mails WHERE id = ? AND amazon_id "
+                       "<> ?",
+                       id, amazon_id) != 0)
+    went_twice(id);
 }
 
 int64_t twice() {

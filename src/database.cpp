@@ -105,6 +105,7 @@ CREATE TABLE incidents(
   canister TEXT NOT NULL,
   kind TEXT NOT NULL, -- bounced, soft, complained or rejected
   recipients INTEGER NOT NULL,
+  mail_ns INTEGER NOT NULL, -- when the mail came to us
   at_ns INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX incidents_by_customer ON incidents(canister, at_ns);
@@ -131,6 +132,7 @@ CREATE TABLE alarms(
   at_ns INTEGER NOT NULL,
   kind TEXT NOT NULL,
   what TEXT NOT NULL,
+  next_ns INTEGER NOT NULL DEFAULT 0, -- not before, after a refusal
   sent INTEGER NOT NULL DEFAULT 0 -- 1 from the moment that it goes out
 );
 

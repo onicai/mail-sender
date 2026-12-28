@@ -11,6 +11,7 @@ namespace queue {
 namespace {
 
 const int k_most = 10; // Amazon's limit
+std::string g_problem;
 
 std::string url() {
   const Settings s = settings::get();
@@ -29,12 +30,20 @@ IC_Task<std::optional<json::Value>> call(std::string action, std::string body,
   request.body = std::move(body);
   request.max_response_bytes = max_response_bytes;
   const aws::Answer answer = co_await aws::call(std::move(request));
-  if (answer.kind != aws::Answer::Kind::Answered || answer.status != 200)
+  if (answer.kind != aws::Answer::Kind::Answered || answer.status != 200) {
+    g_problem =
+        answer.kind == aws::Answer::Kind::NotMade
+            ? "there is no key, or too few cycles for a call"
+            : "HTTP " + std::to_string(answer.status) + " " + answer.error;
     co_return std::nullopt;
+  }
+  g_problem = "an answer that makes no sense";
   co_return json::parse(answer.body);
 }
 
 } // namespace
+
+std::string problem() { return g_problem; }
 
 IC_Task<std::optional<std::vector<Message>>> receive() {
   const std::optional<json::Value> body = co_await call(

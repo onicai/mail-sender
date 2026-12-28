@@ -23,6 +23,7 @@ namespace alarms {
 
 namespace {
 const int64_t k_hour_ns = 3600 * k_second_ns;
+const int64_t k_patience_ns = 10 * 60 * k_second_ns;
 const int64_t k_keep_ns = 90 * k_day_ns;
 } // namespace
 
@@ -46,8 +47,8 @@ IC_Async send() {
   {
     // One that waited for a day is in the log only
     Query query("SELECT id, what FROM alarms WHERE sent = 0 AND at_ns > ? "
-                "ORDER BY id LIMIT 1",
-                now() - k_day_ns);
+                "AND next_ns <= ? ORDER BY id LIMIT 1",
+                now() - k_day_ns, now());
     if (!query.next()) co_return;
     id = query.integer(0);
     text = query.text(1);
@@ -67,9 +68,13 @@ IC_Async send() {
       "\"Data\":" +
       json::quote(text) + "}}}}}";
   const aws::Answer answer = co_await aws::call(std::move(request));
-  if (answer.kind == aws::Answer::Kind::NotMade || answer.status == 429)
-    database::run("UPDATE alarms SET sent = 0 WHERE id = ?", id);
-  else if (answer.kind != aws::Answer::Kind::Answered || answer.status >= 300)
+  const bool taken =
+      answer.kind == aws::Answer::Kind::Answered && answer.status < 300;
+  // Certainly not sent: again later, as what is wrong can be put right
+  if (!taken && answer.kind != aws::Answer::Kind::Unclear)
+    database::run("UPDATE alarms SET sent = 0, next_ns = ? WHERE id = ?",
+                  now() + k_hour_ns, id);
+  if (!taken)
     database::log("the mail for alarm " + std::to_string(id) +
                   " failed: HTTP " + std::to_string(answer.status) + " " +
                   answer.error);
@@ -91,21 +96,28 @@ IC_Async look() {
       raise("key", "The key to Amazon is " + std::to_string(s.key_days) +
                        " days old. Hand in a new one.");
   }
-  if (!in_use || now() - get_number("account.asked_ns") < k_hour_ns ||
-      now() - get_number("account.tried_ns") < k_hour_ns ||
-      !gate::closed().empty())
-    co_return;
-  database::set_number("account.tried_ns", now());
-  const std::string before = get_text("account.review");
-  const std::string problem = co_await gate::ask("");
-  // No answer to this question holds up no mail
-  if (problem == gate::k_no_answer) co_return;
-  if (!problem.empty()) {
-    gate::close(problem);
-    raise("account", "Nothing goes out: " + problem + ".");
+  const std::string closed = gate::closed();
+  if (!closed.empty() && now() - get_number("gate.closed_ns") > k_patience_ns)
+    raise("account", "Nothing goes out: " + closed + ".");
+  // Also when no mail comes that would ask
+  const bool due = closed.empty()
+                       ? now() - get_number("account.asked_ns") >= k_hour_ns &&
+                             now() - get_number("account.tried_ns") >= k_hour_ns
+                       : gate::ask_due();
+  if (in_use && due) {
+    database::set_number("account.tried_ns", now());
+    const std::string problem = co_await gate::ask("");
+    // No answer to this question holds up no mail
+    if (!problem.empty() && problem != gate::k_no_answer) {
+      gate::close(problem);
+      raise("account", "Nothing goes out: " + problem + ".");
+    }
   }
+  // Whoever heard of it first
   const std::string review = get_text("account.review");
-  if (review != before && review != "HEALTHY")
+  if (review == get_text("alarms.review")) co_return;
+  database::set_text("alarms.review", review);
+  if (!review.empty() && review != "HEALTHY")
     raise("review " + review, "Amazon's judgement of our account is now " +
                                   review +
                                   ". Look into the account at Amazon.");

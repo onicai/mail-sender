@@ -12,6 +12,9 @@
 
 namespace queue {
 
+// Why the last receive() failed, for the log
+std::string problem();
+
 struct Message {
   std::string body;
   std::string receipt; // to delete it
