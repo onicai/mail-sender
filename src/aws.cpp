@@ -6,6 +6,7 @@
 #include "database.h"
 #include "json.h"
 #include "keys.h"
+#include "outcall.h"
 #include "settings.h"
 #include "sha256.h"
 #include "sigv4.h"
@@ -14,15 +15,11 @@ namespace aws {
 
 namespace {
 
-#ifdef MAIL_SENDER_TEST_HOOKS
-std::string g_test_server;
-#endif
-
 // The addresses that also answer over IPv6, where the network's first try
 // normally works
 std::string server(const std::string &service, const std::string &region) {
 #ifdef MAIL_SENDER_TEST_HOOKS
-  if (!g_test_server.empty()) return g_test_server;
+  if (!outcall::test_server().empty()) return outcall::test_server();
 #endif
   return "https://" + std::string(service == "ses" ? "email" : service) + "." +
          region + ".api.aws";
@@ -65,11 +62,6 @@ std::string error_name(const IC_HttpOutcallResponse &response,
 
 } // namespace
 
-#ifdef MAIL_SENDER_TEST_HOOKS
-void set_test_server(const std::string &url) { g_test_server = url; }
-std::string test_server() { return g_test_server; }
-#endif
-
 IC_Task<Answer> call(Request request) {
   const std::string region = settings::get().region;
   const std::string base = server(request.service, region);
@@ -89,23 +81,26 @@ IC_Task<Answer> call(Request request) {
       keys::sign(to_sign, {region, request.service}, request.key_id);
   if (!signature) co_return answer;
 
-  IC_HttpOutcallRequest outcall;
-  outcall.url = base + request.path;
-  outcall.method = http_method(request.method);
+  IC_HttpOutcallRequest send;
+  send.url = base + request.path;
+  send.method = http_method(request.method);
   for (const auto &[name, value] : to_sign.headers) {
     // The network sets it from the url
-    if (name != "host") outcall.headers.push_back({name, value});
+    if (name != "host") send.headers.push_back({name, value});
   }
-  outcall.headers.push_back({"authorization", *signature});
+  send.headers.push_back({"authorization", *signature});
   if (!request.body.empty())
-    outcall.body.emplace(request.body.begin(), request.body.end());
+    send.body.emplace(request.body.begin(), request.body.end());
   request.body = {}; // up to 2 MB, copied for the call
-  outcall.max_response_bytes = request.max_response_bytes;
-  outcall.is_replicated = false;
-  outcall.pricing_version = 2;
+  send.max_response_bytes = request.max_response_bytes;
+  send.is_replicated = request.all_nodes;
+  if (request.all_nodes) {
+    send.transform_method = "agree";
+    const std::string context = "identity";
+    send.transform_context.assign(context.begin(), context.end());
+  }
 
-  IC_CallResult<IC_HttpOutcallResponse> result =
-      co_await IC_Management::http_request(std::move(outcall));
+  outcall::Result result = co_await outcall::perform(std::move(send));
   if (!result) {
     // The IC refuses some outcalls before they start, but the same reject codes
     // stand for an answer that came and was lost, such as one that is too large

@@ -53,6 +53,7 @@ def mail(
     to: Optional[List[str]] = None,
     html: str = "<p>Hello</p>",
     attachment: str = "",
+    domain: str = DOMAIN,
 ) -> str:
     recipients = "; ".join(f'"{address}"' for address in to or ["bob@there.example"])
     file = (
@@ -65,7 +66,7 @@ def mail(
         f'fromUsername = "alice"; to = vec {{ {recipients} }}; cc = vec {{}}; '
         f'bcc = vec {{}}; subject = "Grüße"; htmlBody = "{html}"; '
         f"attachments = vec {{ {file} }}; "
-        f'domain = opt "{DOMAIN}"; people = opt 3 }})'
+        f'domain = opt "{domain}"; people = opt 3 }})'
     )
 
 

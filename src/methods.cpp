@@ -11,11 +11,14 @@
 #include "api.h"
 #include "customers.h"
 #include "database.h"
+#include "domains.h"
 #include "gate.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "keys.h"
+#include "ses.h"
 #include "settings.h"
+#include "site.h"
 #include "version.h"
 
 using database::Query;
@@ -66,6 +69,7 @@ CandidTypeRecord customer_value(const Customer &c, uint64_t used,
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{c.canister});
   r.append("since_ns", nat(c.since_ns));
+  r.append("by_hand", CandidTypeBool{c.by_hand});
   r.append("trusted", CandidTypeBool{c.trusted});
   r.append("per_day", CandidTypeNat64{c.per_day});
   r.append("people", CandidTypeNat64{c.people});
@@ -87,6 +91,19 @@ CandidTypeRecord mail_value(int64_t id, const std::string &canister,
   r.append("size", nat(size));
   r.append("recipients", nat(recipients));
   r.append("state", CandidTypeText{state});
+  return r;
+}
+
+CandidTypeRecord domain_value(const std::string &name, const std::string &state,
+                              const std::string &problem, int64_t alive_ns,
+                              int64_t looked_ns, int64_t next_ns) {
+  CandidTypeRecord r;
+  r.append("name", CandidTypeText{name});
+  r.append("state", CandidTypeText{state});
+  r.append("problem", CandidTypeText{problem});
+  r.append("alive_ns", nat(alive_ns));
+  r.append("looked_ns", nat(looked_ns));
+  r.append("next_ns", nat(next_ns));
   return r;
 }
 
@@ -164,12 +181,14 @@ void canister_init() {
   IC_API ic_api(CanisterInit{std::string(__func__)}, false);
   ic_api.from_wire();
   database::open();
+  domains::start();
 }
 
 void canister_post_upgrade() {
   IC_API ic_api(CanisterPostUpgrade{std::string(__func__)}, false);
   database::open();
   database::log(std::string("upgraded to ") + k_version);
+  domains::start();
 }
 
 void canister_inspect_message() {
@@ -338,6 +357,22 @@ void customers_list() {
   ic_api.to_wire(CandidTypeVecOf(customer_value(nobody, 0, 0), values));
 }
 
+void domains_list() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  require_controller(ic_api);
+  std::string canister;
+  ic_api.from_wire(CandidTypePrincipal{&canister});
+  std::vector<CandidType> values;
+  Query row("SELECT name, state, problem, alive_ns, looked_ns, next_ns FROM "
+            "domains WHERE canister = ? ORDER BY name",
+            canister);
+  while (row.next())
+    values.push_back(domain_value(row.text(0), row.text(1), row.text(2),
+                                  row.integer(3), row.integer(4),
+                                  row.integer(5)));
+  ic_api.to_wire(CandidTypeVecOf(domain_value("", "", "", 0, 0, 0), values));
+}
+
 void mails_list() {
   IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
   require_controller(ic_api);
@@ -365,4 +400,14 @@ void log_lines() {
   while (row.next())
     values.push_back(line_value(row.integer(0), row.integer(1), row.text(2)));
   ic_api.to_wire(CandidTypeVecOf(line_value(0, 0, ""), values));
+}
+
+// The nodes compare what this leaves of an answer, and take what they agree on
+void agree() {
+  IC_API ic_api(CanisterQuery{std::string(__func__)}, false);
+  IC_HttpTransformArgs args;
+  ic_api.from_wire(args);
+  const std::string about(args.context.begin(), args.context.end());
+  ic_api.to_wire(about == "file" ? site::agreed(args.response)
+                                 : ses::agreed(args.response));
 }

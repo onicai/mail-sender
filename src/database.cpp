@@ -32,14 +32,41 @@ CREATE TABLE customers(
   trusted INTEGER NOT NULL,  -- 1: no first period
   per_day INTEGER NOT NULL,  -- a limit of its own, or 0
   people INTEGER NOT NULL DEFAULT 0, -- as its last mail said
-  stopped TEXT NOT NULL DEFAULT ''   -- why, or empty
+  stopped TEXT NOT NULL DEFAULT '',  -- why, or empty
+  by_hand INTEGER NOT NULL,  -- 0: the manager says that it is one of ours
+  checked_ns INTEGER NOT NULL -- when the manager last said so
 ) WITHOUT ROWID;
 
+-- Who wants to send for which domain. More than one can want a domain, but only
+-- the one that the domain names can be ready.
 CREATE TABLE domains(
-  name TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
   canister TEXT NOT NULL,
-  state TEXT NOT NULL,
-  problem TEXT NOT NULL DEFAULT ''
+  state TEXT NOT NULL,       -- as in RelayDomain
+  problem TEXT NOT NULL DEFAULT '',
+  proved_ns INTEGER NOT NULL DEFAULT 0,  -- when the domain last named it
+  records_ns INTEGER NOT NULL DEFAULT 0, -- when the DKIM records were there
+  placed TEXT NOT NULL DEFAULT '', -- not empty: it may send at Amazon
+  alive_ns INTEGER NOT NULL DEFAULT 0,  -- when it was last ready or asked for
+  asked_ns INTEGER NOT NULL DEFAULT 0,  -- when a look was last asked for
+  looked_ns INTEGER NOT NULL DEFAULT 0,
+  next_ns INTEGER NOT NULL DEFAULT 0,   -- when to look again
+  PRIMARY KEY(name, canister)
+) WITHOUT ROWID;
+CREATE INDEX domains_by_next ON domains(next_ns);
+CREATE INDEX domains_by_customer ON domains(canister);
+
+-- What exists at Amazon because of them
+CREATE TABLE places(
+  name TEXT PRIMARY KEY, -- the domain
+  tokens TEXT NOT NULL DEFAULT '', -- of the DKIM records, by spaces
+  zone TEXT NOT NULL DEFAULT '',
+  found TEXT NOT NULL DEFAULT '', -- a 0 or 1 for each record
+  retry_ns INTEGER NOT NULL DEFAULT 0 -- when to try to delete it again
+) WITHOUT ROWID;
+CREATE TABLE tenants(
+  canister TEXT PRIMARY KEY,
+  retry_ns INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
 -- What became of each mail. Its content, its subject and its addresses are

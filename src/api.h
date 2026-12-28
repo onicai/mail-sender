@@ -11,6 +11,7 @@ void canister_inspect_message()
 
 // For mail servers
 void relaySend() WASM_SYMBOL_EXPORTED("canister_update relaySend");
+void relayDomain() WASM_SYMBOL_EXPORTED("canister_update relayDomain");
 
 // For controllers
 void set_key() WASM_SYMBOL_EXPORTED("canister_update set_key");
@@ -24,12 +25,17 @@ void allow_sending() WASM_SYMBOL_EXPORTED("canister_update allow_sending");
 void get_settings() WASM_SYMBOL_EXPORTED("canister_query get_settings");
 void status() WASM_SYMBOL_EXPORTED("canister_query status");
 void customers_list() WASM_SYMBOL_EXPORTED("canister_query customers");
+void domains_list() WASM_SYMBOL_EXPORTED("canister_query domains");
 void mails_list() WASM_SYMBOL_EXPORTED("canister_query mails");
 void log_lines() WASM_SYMBOL_EXPORTED("canister_query log");
+
+// For the network, about what our calls out get back
+void agree() WASM_SYMBOL_EXPORTED("canister_query agree");
 
 #ifdef MAIL_SENDER_TEST_HOOKS
 // Test builds only (build/mail-sender-test.wasm)
 void dev_server() WASM_SYMBOL_EXPORTED("canister_update dev_server");
 void dev_domain() WASM_SYMBOL_EXPORTED("canister_update dev_domain");
+void dev_work() WASM_SYMBOL_EXPORTED("canister_update dev_work");
 void dev_clock() WASM_SYMBOL_EXPORTED("canister_update dev_clock");
 #endif

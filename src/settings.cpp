@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "database.h"
+#include "ic_api.h"
 
 namespace settings {
 
@@ -24,7 +25,10 @@ bool all_of(const std::string &text, const char *extra) {
 } // namespace
 
 std::vector<std::pair<const char *, std::string *>> texts(Settings &s) {
-  return {{"region", &s.region}, {"configuration_set", &s.configuration_set}};
+  return {{"region", &s.region},
+          {"account", &s.account},
+          {"configuration_set", &s.configuration_set},
+          {"manager", &s.manager}};
 }
 
 std::vector<std::pair<const char *, uint64_t *>> numbers(Settings &s) {
@@ -64,6 +68,12 @@ std::string set(Settings s) {
     return "the region is no name of an Amazon region";
   if (s.configuration_set.size() > 64 || !all_of(s.configuration_set, "-_"))
     return "the configuration set has a wrong name";
+  if (!s.account.empty() &&
+      (s.account.size() != 12 ||
+       s.account.find_first_not_of("0123456789") != std::string::npos))
+    return "the account is not 12 digits";
+  // Traps when it is none
+  if (!s.manager.empty()) CandidTypePrincipal{s.manager};
   for (const auto &[key, value] : numbers(s)) {
     if (*value > k_most) return std::string(key) + " is more than 1000000";
   }

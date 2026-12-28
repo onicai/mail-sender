@@ -109,6 +109,29 @@ def test__two_calls_at_once_send_one_mail(server: FakeAmazon) -> None:
     assert any("sent" in reply for reply in replies), replies
 
 
+def test__a_domain_becomes_ready(server: FakeAmazon, principal: str) -> None:
+    domain = "shop.example"
+    settings = call("get_settings")
+    empty = 'account = ""'
+    assert empty in settings
+    call("set_settings", settings.replace(empty, 'account = "123456789012"'))
+    server.mail_server = principal.strip()
+    assert "later" in call("relaySend", mail(domain=domain))
+    argument = f'(record {{ domain = "{domain}" }})'
+    before = number(call("status"), "cycles")
+    assert "preparing" in call("relayDomain", argument)
+    began = time.time()
+    while "ready = true" not in (now := call("relayDomain", argument)):
+        assert time.time() - began < 180, now + str(server.requests)
+        time.sleep(3)
+    cost = before - number(call("status"), "cycles")
+    summary(f"A new domain costs {cost / 1e6:.0f} million cycles")
+    assert "tokenone._domainkey.shop.example" in now
+    assert "sent" in call("relaySend", mail(domain=domain))
+    assert server.mails[-1]["TenantName"] == server.mail_server
+    assert not server.problems
+
+
 def test__what_a_mail_costs(server: FakeAmazon) -> None:
     def cycles() -> int:
         return number(call("status"), "cycles")

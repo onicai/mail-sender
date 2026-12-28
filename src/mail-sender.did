@@ -25,9 +25,38 @@ type RelayStatus = variant {
   later : record { reason : text }; // certainly not sent: ask again later
 };
 
+type RelayRecord = record {
+  name : text; // in full, without a dot at the end
+  kind : text; // CNAME, MX or TXT
+  value : text; // an MX as "10 mail.example.com"
+  needed : bool; // false: only advised
+  found : bool; // at the last look
+};
+
+type RelayDomain = record {
+  ready : bool; // a mail from this domain would go out now
+  // ready, preparing: the records are not known yet, website: the domain does
+  // not name this mail server, records: one is missing, paused, or refused
+  state : text;
+  problem : text; // for the admin, or empty
+  records : vec RelayRecord; // empty while they are not known
+};
+
+// An HTTPS outcall's response, as agree reads and writes it
+type HttpOutcallResult = record {
+  status : nat;
+  headers : vec record { name : text; value : text };
+  body : blob;
+};
+type HttpTransformArgs = record { response : HttpOutcallResult; context : blob };
+
 type Settings = record {
   region : text;
+  account : text; // ours at Amazon, 12 digits. No domain is ready without it
   configuration_set : text;
+  // The canister whose method deployment tells which mail servers are ours.
+  // Empty: only those of set_customer.
+  manager : text;
   // How many recipients a customer may write to in 24 hours: base, and
   // per_person for each person, but never more than most. The first three
   // numbers hold in the first first_days days.
@@ -72,6 +101,7 @@ type Status = record {
 
 type Customer = record {
   canister : principal;
+  by_hand : bool; // false: the manager's
   since_ns : nat64;
   trusted : bool; // no first period
   per_day : nat64; // a limit of its own, or 0
@@ -79,6 +109,15 @@ type Customer = record {
   stopped : text; // why it may not send, or empty
   recipients_today : nat64;
   limit_today : nat64;
+};
+
+type Domain = record {
+  name : text;
+  state : text; // as in RelayDomain
+  problem : text;
+  alive_ns : nat64; // when it was last ready or asked for; gone 30 days later
+  looked_ns : nat64;
+  next_ns : nat64; // when it is looked at again
 };
 
 type Mail = record {
@@ -95,6 +134,9 @@ type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to
 
 service : () -> {
   "relaySend" : (RelayRequest) -> (RelayStatus);
+  // What it takes to send for a domain. Answers at once with what is known, and
+  // looks again after that, at most once a minute.
+  "relayDomain" : (record { domain : text }) -> (RelayDomain);
 
   // Takes a key to Amazon and tries it with a question that sends nothing. A
   // key that works is used from then on. Replies what happened. No method ever
@@ -106,6 +148,7 @@ service : () -> {
   // Adds a mail server by hand, or changes these two. per_day 0: the limit
   // follows the settings.
   "set_customer" : (principal, record { trusted : bool; per_day : nat64 }) -> ();
+  // One of the manager's comes back with its next mail: stop that one instead
   "remove_customer" : (principal) -> ();
   // Emergency stop, of one mail server or, with null, of all. The people whose
   // mail waits see the reason for one. Mail under way is not called back.
@@ -115,6 +158,10 @@ service : () -> {
   "get_settings" : () -> (Settings) query;
   "status" : () -> (Status) query;
   "customers" : () -> (vec Customer) query;
+  "domains" : (principal) -> (vec Domain) query; // of this mail server
   "mails" : (Page) -> (vec Mail) query;
   "log" : (Page) -> (vec record { id : nat64; at_ns : nat64; what : text }) query;
+
+  // For the network, when it reads an answer for us
+  "agree" : (HttpTransformArgs) -> (HttpOutcallResult) query;
 }

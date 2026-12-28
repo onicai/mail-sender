@@ -28,6 +28,7 @@ void test_controllers(MockIC &) {
     TRAPS(test, get_settings, "()", only, caller);
     TRAPS(test, status, "()", only, caller);
     native::traps(test, customers_list, "customers", "()", only, caller);
+    native::traps(test, domains_list, "domains", "(" + who + ")", only, caller);
     native::traps(test, mails_list, "mails", page, only, caller);
     native::traps(test, log_lines, "log", page, only, caller);
   }

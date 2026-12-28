@@ -1,8 +1,10 @@
 #include "customers.h"
 
 #include <algorithm>
+#include <map>
 
 #include "database.h"
+#include "ic_api.h"
 #include "settings.h"
 
 using database::Query;
@@ -12,7 +14,8 @@ namespace customers {
 namespace {
 
 const char *const k_columns = "SELECT canister, since_ns, trusted, per_day, "
-                              "people, stopped FROM customers ";
+                              "people, stopped, by_hand, checked_ns FROM "
+                              "customers ";
 
 Customer read(Query &query) {
   Customer c;
@@ -22,10 +25,85 @@ Customer read(Query &query) {
   c.per_day = static_cast<uint64_t>(query.integer(3));
   c.people = static_cast<uint64_t>(query.integer(4));
   c.stopped = query.text(5);
+  c.by_hand = query.integer(6) != 0;
+  c.checked_ns = query.integer(7);
   return c;
 }
 
+const int64_t k_hour_ns = 3600 * database::k_second_ns;
+// The manager is asked again after a day. Without an answer it goes on for two
+// more days.
+const int64_t k_check_ns = database::k_day_ns;
+const int64_t k_patience_ns = 3 * database::k_day_ns;
+const uint32_t k_wait_seconds = 60;
+
+// Whom the manager does not know, and until when we don't ask again
+std::map<std::string, int64_t> g_strangers;
+const size_t k_most_strangers = 1000;
+
+// Null without an answer
+IC_Task<std::optional<bool>> manager_knows(std::string manager,
+                                           std::string canister) {
+  IC_CallResult<IC_CallReply> reply =
+      co_await IC_Call::bounded_wait(CandidTypePrincipal{manager}, "deployment")
+          .with_arg(CandidTypePrincipal{canister})
+          .change_timeout(k_wait_seconds);
+  if (!reply) co_return std::nullopt;
+  // The deployment that the canister is a part of. Only its backend sends mail.
+  bool known = false;
+  std::string backend;
+  std::optional<uint64_t> ended_ns;
+  reply->decode(CandidTypeVecOf(
+      [&]() -> CandidType {
+        backend = "";
+        ended_ns.reset();
+        CandidTypeRecord r;
+        r.append("canister", CandidTypePrincipal{&backend});
+        r.append("ended_ns", CandidTypeOptNat64{&ended_ns});
+        return r;
+      },
+      [&]() { known = known || (backend == canister && !ended_ns); }));
+  co_return known;
+}
+
 } // namespace
+
+IC_Task<Admitted> admit(std::string canister) {
+  std::optional<Customer> c = find(canister);
+  if (c && c->by_hand) co_return Admitted::Yes;
+  const std::string manager = settings::get().manager;
+  if (manager.empty()) co_return Admitted::No;
+  if (c && database::now() - c->checked_ns < k_check_ns)
+    co_return Admitted::Yes;
+  const auto stranger = g_strangers.find(canister);
+  if (!c && stranger != g_strangers.end() && database::now() < stranger->second)
+    co_return Admitted::No;
+
+  const std::optional<bool> known = co_await manager_knows(manager, canister);
+  c = find(canister); // a controller or a second call can have changed it
+  if (c && c->by_hand) co_return Admitted::Yes;
+  const int64_t now = database::now();
+  if (!known) {
+    if (c && now - c->checked_ns < k_patience_ns) co_return Admitted::Yes;
+    co_return Admitted::Unclear;
+  }
+  if (*known) {
+    if (!c) database::log(canister + " is new, by the manager");
+    database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
+                  "by_hand, checked_ns) VALUES(?1, ?2, 0, 0, 0, ?2) "
+                  "ON CONFLICT(canister) DO UPDATE SET checked_ns = "
+                  "excluded.checked_ns",
+                  canister, now);
+    co_return Admitted::Yes;
+  }
+  if (c) {
+    remove(canister);
+    database::log(canister + " was removed: the manager does not have it");
+  }
+  if (g_strangers.size() >= k_most_strangers) g_strangers.clear();
+  g_strangers[canister] = now + k_hour_ns;
+  co_return Admitted::No;
+}
 
 std::optional<Customer> find(const std::string &canister) {
   const std::string sql = std::string(k_columns) + "WHERE canister = ?";
@@ -45,10 +123,12 @@ std::vector<Customer> list() {
 }
 
 void put(const std::string &canister, bool trusted, uint64_t per_day) {
-  database::run("INSERT INTO customers(canister, since_ns, trusted, per_day) "
-                "VALUES(?, ?, ?, ?) ON CONFLICT(canister) DO UPDATE SET "
-                "trusted = excluded.trusted, per_day = excluded.per_day",
+  database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
+                "by_hand, checked_ns) VALUES(?, ?, ?, ?, 1, 0) "
+                "ON CONFLICT(canister) DO UPDATE SET trusted = "
+                "excluded.trusted, per_day = excluded.per_day",
                 canister, database::now(), trusted, per_day);
+  g_strangers.erase(canister);
 }
 
 bool remove(const std::string &canister) {

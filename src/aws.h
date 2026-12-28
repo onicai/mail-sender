@@ -1,4 +1,5 @@
-// One signed request to Amazon, as an HTTPS outcall by one node.
+// One signed request to Amazon, as an HTTPS outcall, by one node unless it says
+// otherwise.
 //
 // It is never repeated here. When a connection fails, the network's own code
 // can send the same request once more, which nothing in a canister can prevent.
@@ -23,6 +24,9 @@ struct Request {
   std::string body;
   std::string key_id; // empty: the key in use
   uint64_t max_response_bytes{8'192};
+  // Every node asks, and the answer is what they agree on: only the status, and
+  // the body as ses::agreed makes it. Only for a question that changes nothing.
+  bool all_nodes{false};
 };
 
 struct Answer {
@@ -39,12 +43,5 @@ struct Answer {
 };
 
 IC_Task<Answer> call(Request request);
-
-#ifdef MAIL_SENDER_TEST_HOOKS
-// Where the tests' own server stands in for Amazon, such as
-// http://localhost:8000; empty for the real one
-void set_test_server(const std::string &url);
-std::string test_server();
-#endif
 
 } // namespace aws
