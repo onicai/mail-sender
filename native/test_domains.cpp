@@ -778,7 +778,7 @@ void test_the_manager(MockIC &mock_ic) {
     manager_says(mock_ic, who, true);
     expect(test, send(test, who), "rejected");
     // One that was added by hand stays
-    is(test, ask(test, FIRST), "ready");
+    is(test, look(test, FIRST), "ready");
     expect(test, native::call(test, customers_list, "customers", "()"),
            "dropped = true");
   }
