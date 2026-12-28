@@ -324,6 +324,9 @@ def main(arguments: Optional[List[str]] = None) -> int:
     missing = [name for name in WASMS if not (options.wasms / name).is_file()]
     if not any((options.wasms / name).is_file() for name in (TEST_SERVER, REAL_SERVER)):
         missing.append(f"{TEST_SERVER} or {REAL_SERVER}")
+    if options.wasms.resolve().is_relative_to(options.folder.resolve()):
+        print(f"The wasms can't be in {options.folder}: each run empties it")
+        return 1
     if missing:
         print(f"Not in {options.wasms}: {', '.join(missing)}")
         return 1
