@@ -1,5 +1,6 @@
 icpp-pro==7.6.0
 pytest==9.2.0
+botocore==1.42.97 # the mock of AWS
 # The static checks (make check-static)
 black==26.10.1
 pylint==4.0.9

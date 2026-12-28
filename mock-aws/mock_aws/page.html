@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>Mock of AWS</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  body { max-width: 960px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  fieldset { border: 1px solid #8886; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 12px; }
+  label { display: flex; flex-direction: column; font-size: 13px; }
+  select, input, button { font: inherit; padding: 4px 8px; }
+  details { border-top: 1px solid #8886; padding: 8px 0; }
+  summary { cursor: pointer; }
+  iframe { width: 100%; height: 240px; border: 1px solid #8886; background: #fff; }
+  small { opacity: 0.75; }
+  .bad { color: #d33; }
+</style>
+<h1>Mock of AWS</h1>
+<p>Nothing here leaves this computer. The mails below never went anywhere.</p>
+<fieldset id="settings"></fieldset>
+<p id="error" class="bad" role="alert"></p>
+<h2>Mails</h2>
+<div id="mails"></div>
+<h2>State</h2>
+<div id="state"></div>
+<script>
+  const make = (tag, text = "", more = {}) =>
+    Object.assign(document.createElement(tag), { textContent: text }, more);
+  const show = (id, ...nodes) => document.getElementById(id).replaceChildren(...nodes);
+  const choices = {
+    outcome: ["delivered", "bounced", "full", "complained"],
+    reports: ["normal", "twice", "late", "never"],
+    account: ["ok", "paused", "suspended"],
+  };
+  const titles = {
+    fault: "Amazon, with each next mail",
+    outcome: "Each mail is",
+    reports: "Its reports come",
+    account: "Our account is",
+  };
+  let last = "";
+
+  async function post(path, body) {
+    const reply = await fetch("/mock/" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    show("error", (await reply.json()).error ?? "");
+    await refresh();
+  }
+
+  function chooser(name, value, options) {
+    const label = make("label", titles[name]);
+    const select = make("select");
+    for (const [key, text] of options) select.append(make("option", text, { value: key }));
+    select.value = value;
+    select.onchange = () => post("settings", { [name]: select.value, ...(name === "fault" ? { times: 0 } : {}) });
+    label.append(select);
+    return label;
+  }
+
+  function mail(one, open) {
+    const box = make("details", "", { open });
+    box.dataset.id = one.id;
+    box.append(make("summary", `${one.subject || "(no subject)"} · ${one.outcomes.join(", ")}`));
+    const lines = {
+      From: one.sender, To: one.to.join(", "), Cc: one.cc.join(", "), Bcc: one.bcc.join(", "),
+      At: new Date(one.at * 1000).toLocaleString(), Tenant: one.tenant,
+      Files: one.attachments.map((file) => `${file.name} (${file.size} bytes)`).join(", "),
+    };
+    for (const [name, value] of Object.entries(lines)) if (value) box.append(make("div", `${name}: ${value}`));
+    // No scripts and no requests: the mail is somebody's content
+    const frame = make("iframe", "", { title: "The mail" });
+    frame.setAttribute("sandbox", "");
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` + (one.html || one.text);
+    box.append(frame);
+    return box;
+  }
+
+  async function refresh() {
+    const text = await (await fetch("/mock/state")).text();
+    if (text === last) return;
+    last = text;
+    const state = JSON.parse(text);
+    const clear = make("button", "Forget the mails and reports");
+    clear.onclick = () => post("clear", {});
+    show(
+      "settings",
+      chooser("fault", state.settings.fault, Object.entries(state.faults)),
+      ...Object.entries(choices).map(([name, all]) => chooser(name, state.settings[name], all.map((one) => [one, one]))),
+      clear,
+    );
+    const open = new Set([...document.querySelectorAll("#mails details[open]")].map((box) => box.dataset.id));
+    show("mails", ...(state.mails.length ? state.mails.map((one) => mail(one, open.has(one.id))) : [make("p", "None yet.")]));
+    show(
+      "state",
+      ...Object.entries(state.identities).map(([name, yes]) => make("div", `Domain ${name}: ${yes ? "verified" : "waits for its records"}`)),
+      ...Object.entries(state.tenants).map(([name, status]) => make("div", `Customer ${name}: ${status}`)),
+      make("div", `Reports in the queue: ${state.reports_waiting}`),
+      ...state.problems.map((one) => make("div", one, { className: "bad" })),
+    );
+  }
+
+  const loop = () => refresh().catch(() => show("error", "The mock does not run.")).finally(() => setTimeout(loop, 2000));
+  loop();
+</script>
+</html>
