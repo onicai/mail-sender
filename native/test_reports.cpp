@@ -245,6 +245,15 @@ void test_the_ways_in(MockIC &mock_ic) {
     expect(test, now(test), "reports_waiting = 0");
   }
   {
+    const std::string test =
+        "a full mailbox is a bounce, also without a status";
+    const Sent mail = send(test);
+    g_amazon.queue = {bounce(mail, "f4b", "Transient", "MailboxFull", "")};
+    server_takes(mock_ic);
+    work(test);
+    expect(test, told(mock_ic), mail.outbox_id);
+  }
+  {
     const std::string test = "messages that are no report of ours";
     Sent other = send(test);
     other.id = "999999";
@@ -436,6 +445,26 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
            "sending");
     CALL(test, test_key, "(\"" + KEY_ID + "\")");
+  }
+  {
+    const std::string test = "the first try left, Amazon refuses the second";
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    outcall::set_answerer(nullptr);
+    amazon_says(400, "{}", "MessageRejected");
+    mock_ic.set_auto_drain(false);
+    const auto call = mock_ic.start_call(
+        test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
+        MAIL_SERVER);
+    outcall::set_answerer(answer);
+    g_amazon.send_status = 200;
+    g_amazon.queue = {event(mail, "Send")};
+    CALL(test, dev_work, "()");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
+           "{ sent }");
+    expect(test, now(test), "twice = " + std::to_string(went));
   }
   {
     const std::string test = "a mail without a report raises an alarm";
@@ -639,6 +668,22 @@ void test_queue_and_account(MockIC &mock_ic) {
     for (int i = 0; i < 4; ++i)
       work(test);
     check(test, alarmed(refused), "it is lost");
+  }
+  {
+    const std::string test = "an alarm is sent after two days of trouble too";
+    later(test, 2 * k_day);
+    g_amazon.alarm_status = 400;
+    g_amazon.review = "PROBATION";
+    later(test, 3700);
+    work(test);
+    work(test);
+    g_amazon.review = "HEALTHY";
+    later(test, 2 * k_day);
+    g_amazon.alarms.clear();
+    g_amazon.alarm_status = 200;
+    for (int i = 0; i < 10; ++i)
+      work(test);
+    check(test, alarmed("PROBATION"), "it is lost");
   }
   {
     const std::string test = "the key is due";

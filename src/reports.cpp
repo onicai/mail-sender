@@ -230,13 +230,15 @@ std::vector<std::string> addresses(const json::Value &list) {
 void bounced(const Mail &mail, const json::Value &bounce) {
   const json::Value &list = bounce["bouncedRecipients"];
   const std::string type = bounce["bounceType"].text;
-  // Amazon also calls an automatic reply a transient bounce, and then has no
-  // status of the recipient's server
+  const std::string sub_type = bounce["bounceSubType"].text;
+  // Amazon also calls an automatic reply a transient bounce, often a "General"
+  // one, and then has no status of the recipient's server
   const std::string status =
       list.items.empty() ? "" : list.items[0]["status"].text;
-  if (type == "Transient" && status.empty()) return;
+  if (type == "Transient" && status.empty() &&
+      (sub_type.empty() || sub_type == "General" || sub_type == "AutoReply"))
+    return;
   const std::vector<std::string> recipients = addresses(list);
-  const std::string sub_type = bounce["bounceSubType"].text;
   // Amazon knew the address already and did not even try: no new harm
   const bool suppressed = sub_type.find("uppress") != std::string::npos;
   const bool hard = type == "Permanent" && !suppressed;
