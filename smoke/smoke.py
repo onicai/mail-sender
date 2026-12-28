@@ -20,7 +20,9 @@ from mock_aws.access import KEY_ID, SECRET
 from mock_aws.server import Mock
 
 DOMAIN = "shop.example"
-WASMS = ["mail-sender-test.wasm", "email-canister-test.wasm", "webmail.wasm"]
+# The mail server's test build waits seconds where the real one waits minutes
+TEST_SERVER, REAL_SERVER = "email-canister-test.wasm", "email-canister.wasm"
+WASMS = ["mail-sender-test.wasm", "webmail.wasm"]
 SENDER, BACKEND, WEBMAIL = "mail-sender", "mail-server", "webmail"
 STATES = ["queued", "sending", "sent", "rejected", "unknown"]
 
@@ -34,7 +36,7 @@ PROJECT = """canisters:
     build:
       steps:
         - type: pre-built
-          path: email-canister-test.wasm
+          path: mail-server.wasm
   - name: webmail
     build:
       steps:
@@ -62,6 +64,7 @@ class Setup:
     def __init__(self, folder: Path, identity: str) -> None:
         self.folder = folder
         self.identity = identity
+        self.quick = True
 
     def icp(self, *args: str, local: bool = True) -> str:
         where = ["--environment", "local", "--identity", self.identity]
@@ -94,6 +97,9 @@ class Setup:
         self.folder.mkdir(parents=True, exist_ok=True)
         for name in WASMS:
             shutil.copyfile(wasms / name, self.folder / name)
+        self.quick = (wasms / TEST_SERVER).is_file()
+        server = TEST_SERVER if self.quick else REAL_SERVER
+        shutil.copyfile(wasms / server, self.folder / "mail-server.wasm")
         (self.folder / "icp.yaml").write_text(PROJECT, encoding="utf-8")
         if self.identity not in self.icp("identity", "list", local=False).split():
             # A key for a local network only
@@ -156,6 +162,8 @@ class Setup:
             f'(record {{ access_key_id = "{KEY_ID}"; secret_access_key = "{SECRET}" }})',
         )
         assert "is in use" in said, said
+        if not self.quick:
+            return
         # A mail that must wait is tried again after seconds, not minutes
         second = 1_000_000_000
         times = f"({5 * second}, {10 * second}, {3 * 86_400 * second})"
@@ -199,6 +207,8 @@ class Check:
         self.setup = setup
         self.mock = mock
         self.sent = 0
+        # The real mail server tries again after 10 minutes, then after 20
+        self.patience = 240 if setup.quick else 2400
         me = setup.icp(
             "identity", "principal", "--identity", setup.identity, local=False
         )
@@ -252,7 +262,12 @@ class Check:
         wait(lambda: "too busy" in self.shown(one), "a mail waits while Amazon is busy")
         assert self.arrived("Waits") == 0
         self.mock.change(fault="")
-        wait(lambda: self.state(one) == "sent", "and is sent after that", 5, 240)
+        wait(
+            lambda: self.state(one) == "sent",
+            "and is sent after that",
+            5,
+            self.patience,
+        )
         assert self.arrived("Waits") == 1
 
     def is_never_sent_again(self) -> None:
@@ -270,7 +285,12 @@ class Check:
         before = self.arrived("In doubt")
         self.mock.change(down=[], fault="")
         wait(lambda: self.state(one) == "sent", "its report says that it left", 5, 240)
-        wait(lambda: self.state(two) == "sent", "the one behind it leaves too", 5, 240)
+        wait(
+            lambda: self.state(two) == "sent",
+            "the one behind it leaves too",
+            5,
+            self.patience,
+        )
         assert self.arrived("In doubt") == before
         assert self.arrived("While it is down") == 1
 
@@ -302,6 +322,8 @@ def main(arguments: Optional[List[str]] = None) -> int:
     parser.add_argument("--check", action="store_true")
     options = parser.parse_args(arguments)
     missing = [name for name in WASMS if not (options.wasms / name).is_file()]
+    if not any((options.wasms / name).is_file() for name in (TEST_SERVER, REAL_SERVER)):
+        missing.append(f"{TEST_SERVER} or {REAL_SERVER}")
     if missing:
         print(f"Not in {options.wasms}: {', '.join(missing)}")
         return 1

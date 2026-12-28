@@ -46,8 +46,7 @@ mock-aws:
 	python -m mock_aws $(MOCK_ARGS)
 
 # A mail server with its webmail, this canister and the mock, on a local network.
-# WASMS is a folder with mail-sender-test.wasm, email-canister-test.wasm and
-# webmail.wasm.
+# WASMS is a folder with the three wasms that README.md, "Smoke test", names.
 WASMS ?= build
 smoke:
 	python smoke/smoke.py --wasms $(WASMS) --identity $(TEST_IDENTITY)
