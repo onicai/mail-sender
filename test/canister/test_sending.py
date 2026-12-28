@@ -149,7 +149,8 @@ def test__a_bounce_is_read_from_the_queue(server: Mock) -> None:
     server.queue.messages.clear()
     waiting = number(call("status"), "reports_waiting")
     assert "sent" in call("relaySend", mail(to=["bounce@simulator.amazonses.com"]))
-    assert len(server.queue.messages) == 2
+    # Not the queue's length: the canister also empties it by itself, each minute
+    assert server.outcomes[server.ses.mails[-1].id] == ["Send", "Bounce"]
     began = time.time()
     while server.queue.messages:
         assert time.time() - began < 60, call(
