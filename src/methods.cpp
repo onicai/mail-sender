@@ -104,9 +104,10 @@ const char *const k_nobody = "aaaaa-aa";
 
 // Tries the key, uses it when it works, and replies what happened
 IC_Task<std::string> try_key(std::string id) {
+  const std::optional<int64_t> tried = keys::added(id);
   const std::string problem = co_await gate::ask(id);
-  // Removed meanwhile, or in the hands of a second call
-  if (!keys::known(id)) co_return "The key is gone again.";
+  // Removed meanwhile, or handed in again with another secret
+  if (!tried || keys::added(id) != tried) co_return "The key is gone again.";
   if (!problem.empty() && keys::used(id))
     co_return "This key is in use, and stays so. " +
         (problem == gate::k_no_answer

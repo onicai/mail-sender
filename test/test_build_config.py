@@ -14,10 +14,17 @@ def test__the_test_build_is_the_same_but_for_its_hooks() -> None:
     test = tomllib.loads((ROOT / "icpp-test.toml").read_text())
     assert test["build-library"] == real["build-library"]
     changed = {"canister", "did_path", "cpp_compile_flags"}
+    assert test["build-wasm"].keys() == real["build-wasm"].keys()
     for name in real["build-wasm"].keys() - changed:
         assert test["build-wasm"][name] == real["build-wasm"][name], name
     assert real["build-wasm"]["cpp_compile_flags"] == []
     assert test["build-wasm"]["cpp_compile_flags"] == ["-DMAIL_SENDER_TEST_HOOKS"]
+
+
+def test__a_deploy_to_mainnet_has_no_test_build() -> None:
+    environments = (ROOT / "icp.yaml").read_text().split("\nenvironments:\n")[1]
+    mainnet = environments.split("  - name: ic\n")[1]
+    assert mainnet == "    network: ic\n    canisters:\n      - mail-sender\n"
 
 
 def test__the_test_did_only_adds_dev_methods() -> None:

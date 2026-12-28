@@ -28,6 +28,9 @@ std::vector<Info> list();
 std::string add(const std::string &id, const std::string &secret);
 
 bool known(const std::string &id);
+// When it was handed in: another time is another secret, also with the same id.
+// Empty when it is not here.
+std::optional<int64_t> added(const std::string &id);
 bool used(const std::string &id);
 void use(const std::string &id); // from now on, instead of the other one
 bool remove(const std::string &id);

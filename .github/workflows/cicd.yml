@@ -84,7 +84,7 @@ jobs:
 
   # The wasm to install, from main only: it builds the whole toolchain image
   reproducible-build:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:

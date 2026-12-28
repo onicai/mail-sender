@@ -17,5 +17,8 @@ networks:
 environments:
   - name: local
     network: local
+  # Never the test build
   - name: ic
     network: ic
+    canisters:
+      - mail-sender

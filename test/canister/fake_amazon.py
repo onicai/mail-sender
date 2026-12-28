@@ -4,6 +4,7 @@ with an implementation of its own."""
 
 # pylint: disable=missing-function-docstring, invalid-name
 
+import calendar
 import hashlib
 import hmac
 import json
@@ -38,7 +39,7 @@ def signature_problem(
     if key_id != KEY_ID:
         return "unknown key"
     at = headers["x-amz-date"]
-    sent = time.mktime(time.strptime(at, "%Y%m%dT%H%M%SZ")) - time.timezone
+    sent = calendar.timegm(time.strptime(at, "%Y%m%dT%H%M%SZ"))
     if at[:8] != date or abs(time.time() - sent) > 300:
         return "wrong time"
     if not {"host", "x-amz-date"} <= set(names.split(";")):

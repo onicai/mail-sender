@@ -17,7 +17,7 @@ std::string key(const std::string &id, const std::string &secret) {
 }
 } // namespace
 
-void test_keys(MockIC &) {
+void test_keys(MockIC &mock_ic) {
   TRAPS("a key that is none", set_key, key("short", SECRET),
         "the access key id");
   TRAPS("a secret that is none", set_key, key(KEY_ID, "short"),
@@ -73,6 +73,39 @@ void test_keys(MockIC &) {
     expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"),
            "No mail can go out");
     amazon_says(200, k_account);
+  }
+  {
+    const std::string test = "a stopped account stops all sending, by any try";
+    amazon_says(200, R"({"SendingEnabled":false})");
+    expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"),
+           "Amazon has stopped our account");
+    expect(test, CALL(test, status, "()"),
+           "waiting = \"Amazon has stopped our account");
+    amazon_says(200, k_account);
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    expect(test, CALL(test, status, "()"), "waiting = \"\"");
+  }
+  {
+    const std::string test = "an answer about a secret that was replaced";
+    const std::string id = "AKIDREPLACEDKEYX";
+    const auto start = [&](Method fn, const std::string &method,
+                           const std::string &args) {
+      return mock_ic.start_call(test, fn, encoded(test, method, args),
+                                CONTROLLER);
+    };
+    mock_ic.set_auto_drain(false);
+    const auto old = start(set_key, "set_key", key(id, std::string(40, 'x')));
+    start(remove_key, "remove_key", "(\"" + id + "\")");
+    // The mock's clock can stand still between two calls
+    CALL(test, dev_clock, "(1)");
+    const auto next = start(set_key, "set_key", key(id, std::string(40, 'y')));
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "set_key", mock_ic.reply_hex(old)), "gone");
+    expect(test, decoded(test, "set_key", mock_ic.reply_hex(next)), "in use");
+    CALL(test, dev_clock, "(0)");
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    CALL(test, remove_key, "(\"" + id + "\")");
   }
   {
     const std::string test = "two keys at most, and the new one takes over";

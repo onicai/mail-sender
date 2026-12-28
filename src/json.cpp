@@ -133,15 +133,24 @@ private:
     return false;
   }
 
+  bool digits() {
+    const size_t begin = m_at;
+    while (peek() >= '0' && peek() <= '9')
+      ++m_at;
+    return m_at > begin;
+  }
+
   bool number(double &out) {
     const size_t begin = m_at;
-    while ((peek() >= '0' && peek() <= '9') || peek() == '-' || peek() == '+' ||
-           peek() == '.' || peek() == 'e' || peek() == 'E')
-      ++m_at;
-    const std::string digits = m_text.substr(begin, m_at - begin);
-    char *end = nullptr;
-    out = std::strtod(digits.c_str(), &end);
-    return !digits.empty() && *end == '\0';
+    take('-');
+    if (!take('0') && !digits()) return false;
+    if (take('.') && !digits()) return false;
+    if (take('e') || take('E')) {
+      if (!take('+')) take('-');
+      if (!digits()) return false;
+    }
+    out = std::strtod(m_text.substr(begin, m_at - begin).c_str(), nullptr);
+    return true;
   }
 
   bool list(Value &out, int depth) {

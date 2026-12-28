@@ -89,7 +89,7 @@ void test_parts() {
     check(test, escaped && escaped->text == "\xc3\xa9\xf0\x9f\x98\x80/",
           "escapes");
     const auto value =
-        json::parse(R"( {"a": [1, -2.5e1, true, null], "b": {"c": "d"}} )");
+        json::parse(R"( {"a": [0, -2.5e+1, true, null], "b": {"c": "d"}} )");
     check(test,
           value && (*value)["a"].items.size() == 4 &&
               (*value)["a"].items[1].number == -25 &&
@@ -100,7 +100,8 @@ void test_parts() {
     const std::string test = "text that is no JSON is refused";
     for (const char *bad :
          {"", "{", "[1,]", "{\"a\"}", "\"\\ud800\"", "\"\\ud800\\u0041\"",
-          "tru", "1 2", "\"a\nb\"", "\"\\x\"", "{\"a\":1,}", "-", "\"\\u12"})
+          "tru", "1 2", "\"a\nb\"", "\"\\x\"", "{\"a\":1,}", "-", "+1", "01",
+          "1.", ".5", "1e", "\"\\u12"})
       check(test, !json::parse(bad), bad);
     check(test, !json::parse(std::string(100'000, '[')), "nested too deep");
   }

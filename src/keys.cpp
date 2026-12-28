@@ -47,6 +47,12 @@ bool known(const std::string &id) {
   return database::number("SELECT COUNT(*) FROM keys WHERE id = ?", id) != 0;
 }
 
+std::optional<int64_t> added(const std::string &id) {
+  database::Query query("SELECT added_ns FROM keys WHERE id = ?", id);
+  if (!query.next()) return std::nullopt;
+  return query.integer(0);
+}
+
 bool used(const std::string &id) {
   return database::number("SELECT COUNT(*) FROM keys WHERE id = ? AND used = 1",
                           id) != 0;

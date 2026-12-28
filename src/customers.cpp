@@ -78,8 +78,8 @@ uint64_t limit(const Customer &customer) {
                : std::min(s.most, s.base + s.per_person * customer.people);
 }
 
-// Every mail that went to Amazon counts, also one that it refused: it costs us
-// the same
+// A mail that Amazon refused counts too: it costs us the same. One that Amazon
+// did not take yet comes again and counts then; k_most_in_vain caps those.
 uint64_t used(const std::string &canister) {
   return static_cast<uint64_t>(database::number(
       "SELECT COALESCE(SUM(recipients), 0) FROM mails WHERE canister = ? AND "

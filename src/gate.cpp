@@ -86,8 +86,11 @@ IC_Task<std::string> ask(std::string key_id) {
                ? review
                : "");
   set_number("account.asked_ns", now());
-  if (!body["SendingEnabled"].yes || review == "SHUTDOWN")
-    co_return "Amazon has stopped our account";
+  if (!body["SendingEnabled"].yes || review == "SHUTDOWN") {
+    const std::string why = "Amazon has stopped our account";
+    close(why); // also when a controller only tried a key
+    co_return why;
+  }
   if (key_id.empty()) open();
   co_return "";
 }
