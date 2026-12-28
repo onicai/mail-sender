@@ -98,7 +98,8 @@ IC_Async look() {
   }
   const std::string closed = gate::closed();
   if (!closed.empty() && now() - get_number("gate.closed_ns") > k_patience_ns)
-    raise("account", "Nothing goes out: " + closed + ".");
+    raise("waiting", "Sending waited for more than 10 minutes: " + closed +
+                         ". As this mail got out, it goes on.");
   // Also when no mail comes that would ask
   const bool due = closed.empty()
                        ? now() - get_number("account.asked_ns") >= k_hour_ns &&

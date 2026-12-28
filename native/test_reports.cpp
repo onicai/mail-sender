@@ -329,6 +329,36 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     work(test);
     check(test, told(mock_ic).empty(), "it was told again");
   }
+  for (const bool again : {false, true}) {
+    const std::string test =
+        std::string("a report on the first try while the second is open, ") +
+        (again ? "which is sent" : "which is not");
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    g_amazon.send_status = 200;
+    // The answer to the second try comes only with drain()
+    outcall::set_answerer(nullptr);
+    if (again) amazon_says(200, R"({"MessageId":"0100-second"})");
+    else amazon_says(429, "{}", "TooManyRequestsException");
+    mock_ic.set_auto_drain(false);
+    const auto call = mock_ic.start_call(
+        test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
+        MAIL_SERVER);
+    outcall::set_answerer(answer);
+    g_amazon.queue = {event(mail, "Send")};
+    work(test);
+    expect(test, now(test), "twice = 2");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
+           "{ sent }");
+    expect(test, now(test), again ? "twice = 3" : "twice = 2");
+    // It stays sent
+    g_amazon.message_id = "0100-third";
+    expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
+           "variant { sent }");
+    expect(test, now(test), again ? "twice = 3" : "twice = 2");
+  }
   {
     const std::string test = "a mail without a report raises an alarm";
     send(test);
@@ -489,7 +519,13 @@ void test_queue_and_account(MockIC &mock_ic) {
   {
     const std::string test = "an answer from before the trouble opens nothing";
     later(test, 3700);
-    g_amazon.send_status = 500;
+    // One answer for all, and only with drain(): it says that the account is
+    // well, and as an answer to a mail it makes no sense
+    outcall::set_answerer(nullptr);
+    amazon_says(200, R"({"SendingEnabled":true,)"
+                     R"("ProductionAccessEnabled":true,)"
+                     R"("EnforcementStatus":"HEALTHY",)"
+                     R"("SendQuota":{"Max24HourSend":100000}})");
     const std::string args =
         encoded(test, "relaySend", mail_of(std::to_string(++g_outbox)));
     mock_ic.set_auto_drain(false);
@@ -497,7 +533,7 @@ void test_queue_and_account(MockIC &mock_ic) {
     CALL(test, dev_work, "()"); // the hourly question
     mock_ic.drain();
     mock_ic.set_auto_drain(true);
-    g_amazon.send_status = 200;
+    outcall::set_answerer(answer);
     expect(test, now(test), "waiting = \"no clear answer to mail");
     work(test);
     expect(test, now(test), "waiting = \"\"");
