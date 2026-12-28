@@ -222,6 +222,12 @@ std::string setup() {
   return s.region + " " + s.account + " " + s.configuration_set;
 }
 
+// Where Amazon checks the records
+std::string account() {
+  const Settings s = settings::get();
+  return s.region + " " + s.account;
+}
+
 // After a look that gave up: in an hour, or as early as somebody wanted
 void look_sooner(const std::string &name, const std::string &canister) {
   database::run("UPDATE domains SET next_ns = min(next_ns, ?) WHERE name = ? "
@@ -232,6 +238,7 @@ void look_sooner(const std::string &name, const std::string &canister) {
 // `round` is when the round began: a later one can be running by the end
 IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   const std::string before = setup();
+  const std::string account_before = account();
   // A day later even when this traps; and it is not picked again meanwhile
   database::run(
       "UPDATE domains SET next_ns = ? WHERE name = ? AND canister = ?",
@@ -326,8 +333,8 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
         canister);
   }
 
-  // What Amazon found was perhaps at the place that we left
-  if (setup() != before) d->records_ns = 0;
+  // What Amazon found was perhaps in the account that we left
+  if (account() != account_before) d->records_ns = 0;
 
   const bool proved = now() - d->proved_ns < k_patience_ns;
   const bool there = verified && now() - d->records_ns < k_patience_ns;
