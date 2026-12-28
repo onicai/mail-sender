@@ -12,6 +12,7 @@
 #include "dns.h"
 #include "outcall.h"
 #include "ses.h"
+#include "settings.h"
 #include "site.h"
 #include "support.h"
 
@@ -85,6 +86,7 @@ struct World {
   std::set<std::string> identities, tenants, verified, paused_tenants;
   std::set<std::pair<std::string, std::string>> uses;  // tenant and domain
   std::set<std::pair<std::string, std::string>> ended; // uses taken away
+  std::string moves; // to this account, while it is asked about a customer
   std::vector<std::string> asked; // "POST /v2/... {...}", and the urls
 
   void dkim(const std::string &name) {
@@ -134,6 +136,11 @@ IC_HttpOutcallResponse amazon(const std::string &method,
   if (path == "/v2/email/outbound-emails" &&
       (g_world.paused || g_world.paused_tenants.contains(field("TenantName"))))
     return error(400, "SendingPausedException");
+  if (path == "/v2/email/tenants/get" && !g_world.moves.empty()) {
+    Settings s = settings::get();
+    s.account = g_world.moves;
+    settings::set(s);
+  }
   if (path == "/v2/email/tenants/get")
     return says(
         200,
@@ -298,6 +305,9 @@ void test_the_way_to_ready() {
   {
     const std::string test = "a name that is none";
     is(test, ask(test, FIRST, "Shop.example/x"), "refused");
+    const std::string label = std::string(63, 'a') + ".";
+    expect(test, ask(test, FIRST, label + label + label + "example.com"),
+           "too long");
   }
   {
     const std::string test = "first there are no records yet";
@@ -490,6 +500,19 @@ void test_daily_look() {
     expect(test, send(test), "variant { sent }");
   }
   {
+    const std::string test = "without Amazon's word on the records either";
+    g_world.amazon_answers = false;
+    later(test, 2 * k_day);
+    CALL(test, dev_work, "()");
+    is(test, ask(test), "ready");
+    // The website was read 2.5 days ago, the records 4.5 days ago
+    later(test, 5 * k_day / 2);
+    g_world.amazon_answers = true;
+    expect(test, send(test), "not ready");
+    CALL(test, dev_work, "()");
+    expect(test, send(test), "variant { sent }");
+  }
+  {
     const std::string test = "a customer who is stopped hears it";
     CALL(test, stop_sending,
          "(opt principal \"" + FIRST + "\", \"too many bounces\")");
@@ -504,8 +527,17 @@ void test_daily_look() {
     expect(test, send(test), "later");
     expect(test, send(test), "the mail provider paused it");
     expect(test, CALL(test, status, "()"), "waiting = \"\"");
-    g_world.paused_tenants.clear();
     CALL(test, allow_sending, "(opt principal \"" + FIRST + "\")");
+    // An answer of the account that we left stops nobody
+    g_world.moves = "210987654321";
+    expect(test, send(test), "later");
+    g_world.moves = "";
+    expect_not(test, native::call(test, customers_list, "customers", "()"),
+               "paused it");
+    set(test, "account", "123456789012");
+    g_world.paused_tenants.clear();
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    is(test, look(test), "ready");
     g_world.paused = true;
     expect(test, send(test), "later");
     expect_not(test, CALL(test, status, "()"), "waiting = \"\"");
@@ -661,6 +693,58 @@ void test_the_manager(MockIC &mock_ic) {
            "by_hand = false");
     expect(test, send(test, who), "not ready");
   }
+  const auto start = [&](const std::string &test, int number) {
+    return mock_ic.start_call(
+        test, relaySend,
+        native::encoded(
+            test, "relaySend",
+            "(record { outboxId = \"" + std::to_string(number) +
+                "\"; fromUsername = \"alice\"; to = vec { "
+                "\"bob@there.example\" }; cc = vec {}; bcc = vec {}; subject "
+                "= \"s\"; htmlBody = \"h\"; attachments = vec {}; domain = "
+                "opt \"" +
+                NAME + "\"; people = null })"),
+        who);
+  };
+  const auto heard = [&](const std::string &test, MockIC::CallHandle call) {
+    return native::decoded(test, "relaySend", mock_ic.reply_hex(call));
+  };
+  {
+    const std::string test = "one that is known: 50 questions at once too";
+    later(test, k_day + 60);
+    mock_ic.set_auto_drain(false);
+    for (int i = 0; i < 50; ++i)
+      start(test, 82'000 + i);
+    // It goes on without an answer
+    expect(test, heard(test, start(test, 82'050)), "not ready");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+  }
+  {
+    const std::string test = "another manager while the first one is asked";
+    later(test, k_day + 60);
+    mock_ic.set_auto_drain(false);
+    const auto call = start(test, 82'100);
+    set(test, "manager", SECOND);
+    mock_ic.drain();
+    expect(test, heard(test, call), "not clear yet");
+    mock_ic.set_auto_drain(true);
+    set(test, "manager", MANAGER);
+  }
+  {
+    const std::string test = "a no that is overtaken by an older yes";
+    mock_ic.set_auto_drain(false);
+    manager_says(mock_ic, who, true);
+    const auto no = start(test, 82'200);
+    manager_says(mock_ic, who, false);
+    const auto yes = start(test, 82'201);
+    mock_ic.drain();
+    expect(test, heard(test, no), "rejected");
+    expect(test, heard(test, yes), "rejected");
+    mock_ic.set_auto_drain(true);
+    later(test, 3700);
+    expect(test, send(test, who), "not ready");
+  }
   {
     const std::string test = "the manager is silent for three days";
     mock_ic.expect_call(MANAGER, "deployment",
@@ -745,7 +829,7 @@ void test_hostile_answers() {
                left(R"({"DkimAttributes":{"Tokens":["a.evil.example"]}})"),
                "evil");
     expect(test, left("no json"), "\"Tokens\":[]");
-    check(test, says(404, bytes("x")).status == 404, "");
+    check(test, ses::agreed(says(404, bytes("x"))).status == 404, "a 404");
   }
   {
     const std::string test = "a website's answer";
