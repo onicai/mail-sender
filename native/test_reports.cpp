@@ -417,6 +417,27 @@ void test_doubt_and_twice(MockIC &mock_ic) {
            "Bad content");
   }
   {
+    const std::string test = "Amazon refuses the first try, the second is open";
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    outcall::set_answerer(nullptr);
+    amazon_says(500, "{}", "InternalFailure");
+    mock_ic.set_auto_drain(false);
+    const auto call = mock_ic.start_call(
+        test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
+        MAIL_SERVER);
+    outcall::set_answerer(answer);
+    g_amazon.send_status = 200;
+    g_amazon.queue = {
+        event(mail, "Reject", R"(,"reject":{"reason":"Bad content"})")};
+    CALL(test, dev_work, "()");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
+           "sending");
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+  }
+  {
     const std::string test = "a mail without a report raises an alarm";
     send(test);
     later(test, 7200);
