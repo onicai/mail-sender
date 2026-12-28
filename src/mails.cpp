@@ -441,7 +441,11 @@ IC_Async relay_send_async() {
   const std::string outbox_id = mail.outbox_id;
   mail = {}; // the rest is in the body
 
-  std::string reason = why_later(canister, domain, recipients);
+  // After a slow answer of the manager the mail server may not wait any more
+  std::string reason = now() - began > k_slow_question_ns
+                           ? "It took too long to ask whether this mail server "
+                             "may send this way."
+                           : why_later(canister, domain, recipients);
   if (reason.empty() && !gate::closed().empty() && !gate::ask_due())
     reason = k_not_now;
   if (!reason.empty()) {

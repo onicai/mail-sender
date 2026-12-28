@@ -142,7 +142,10 @@ bool fits(const Record &record, const std::vector<std::string> &values) {
                  record.value.substr(record.value.find(' ') + 1);
         if (record.value.rfind("v=spf1", 0) == 0)
           return value.rfind("v=spf1", 0) == 0 &&
-                 value.find("include:amazonses.com") != std::string::npos;
+                 ((value + " ").find(" include:amazonses.com ") !=
+                      std::string::npos ||
+                  (value + " ").find(" +include:amazonses.com ") !=
+                      std::string::npos);
         return value == record.value;
       });
 }
@@ -235,6 +238,19 @@ void look_sooner(const std::string &name, const std::string &canister) {
                 now() + k_again_ns, name, canister);
 }
 
+// Takes the domain from all mail servers but its owner. The state of `looking`
+// is saved at the end of its look.
+void only_for(const std::string &owner, const std::string &name,
+              const std::string &looking) {
+  database::run(
+      "UPDATE domains SET proved_ns = 0, worked = 0, "
+      "problem = CASE WHEN state = 'ready' AND canister <> ?3 THEN "
+      "'The domain names another mail server now.' ELSE problem END, "
+      "state = CASE WHEN state = 'ready' AND canister <> ?3 THEN 'website' "
+      "ELSE state END WHERE name = ?1 AND canister <> ?2",
+      name, owner, looking);
+}
+
 // `round` is when the round began: a later one can be running by the end
 IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   const std::string before = setup();
@@ -262,14 +278,22 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
 
   const site::Named named = co_await site::read(name);
   const bool ours = named.answered && named.canister == canister;
+  const bool named_other = named.answered && !ours && !named.canister.empty();
+  // At once: only one mail server gets the domain's mail
+  if (g_running_since == round && (ours || named_other))
+    only_for(named.canister, name, canister);
 
   bool verified = false;
   const std::vector<Record> wanted = records(name, place(name));
   if (!wanted.empty()) {
     const std::string found = co_await look_for(wanted);
-    database::run("UPDATE places SET found = ? WHERE name = ?", found, name);
     const std::optional<ses::Identity> identity =
         co_await ses::read_verified(name);
+    if (g_running_since != round) {
+      look_sooner(name, canister);
+      co_return;
+    }
+    database::run("UPDATE places SET found = ? WHERE name = ?", found, name);
     // Without an answer, what was known holds: k_patience_ns ends it
     d = find(name, canister);
     if (!d) co_return;
@@ -316,22 +340,8 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
     look_sooner(name, canister);
     co_return;
   }
-  if (ours) {
-    d->proved_ns = now();
-    // At once: only one mail server gets the domain's mail
-    database::run(
-        "UPDATE domains SET proved_ns = 0, worked = 0, "
-        "problem = CASE state WHEN 'ready' THEN "
-        "'The domain names another mail server now.' ELSE problem END, "
-        "state = CASE state WHEN 'ready' THEN 'website' ELSE state END "
-        "WHERE name = ? AND canister <> ?",
-        name, canister);
-  } else if (named.answered && !named.canister.empty()) {
-    d->proved_ns = 0;
-    database::run(
-        "UPDATE domains SET worked = 0 WHERE name = ? AND canister = ?", name,
-        canister);
-  }
+  if (ours) d->proved_ns = now();
+  if (named_other) d->proved_ns = 0;
 
   // What Amazon found was perhaps in the account that we left
   if (account() != account_before) d->records_ns = 0;
@@ -345,8 +355,7 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   } else if (!proved) {
     d->state = "website";
     d->problem = site::file_url(name) +
-                 (named.answered && !named.canister.empty()
-                      ? " names another mail server."
+                 (named_other      ? " names another mail server."
                   : named.answered ? " does not name this mail server yet."
                                    : " could not be read.");
   } else if (!there) {
