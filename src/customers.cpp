@@ -107,18 +107,25 @@ IC_Task<Admitted> admit(std::string canister) {
   // It gave no answer a moment ago: nobody waits for it again
   if (database::now() < g_silent_until) co_return without_manager(c);
 
-  // So that strangers can't fill the memory with mails that wait, or the queue
-  // to the manager
-  if (unknown && g_questions >= k_most_questions) co_return Admitted::Unclear;
+  // So that nobody can fill the memory with mails that wait, or the queue to
+  // the manager
+  if (g_questions >= k_most_questions) co_return without_manager(c);
   const Asked counted;
+  const int64_t asked_ns = database::now();
   const std::optional<bool> known = co_await manager_knows(manager, canister);
   c = find(canister); // a controller or a second call can have changed it
   if (c && c->by_hand) co_return Admitted::Yes;
+  // The answer of another manager says nothing
+  if (settings::get().manager != manager) co_return Admitted::Unclear;
   const int64_t now = database::now();
   if (!known) {
     g_silent_until = now + k_silence_ns;
     co_return without_manager(c);
   }
+  // Two answers can come in the wrong order: a no from meanwhile holds
+  const auto refused = g_strangers.find(canister);
+  if (refused != g_strangers.end() && refused->second >= asked_ns + k_hour_ns)
+    co_return Admitted::No;
   if (*known) {
     if (!c) database::log(canister + " is new, by the manager");
     database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
