@@ -23,6 +23,9 @@ struct Customer {
 
 namespace customers {
 
+// Whether the manager gave it up. It then may not send.
+bool dropped(const Customer &customer);
+
 std::optional<Customer> find(const std::string &canister);
 std::vector<Customer> list();
 

@@ -46,6 +46,18 @@ const size_t k_most_strangers = 1000;
 int64_t g_silent_until = 0;
 const int64_t k_silence_ns = 300 * database::k_second_ns;
 
+// Questions about somebody unknown or known that wait for an answer
+int g_questions = 0;
+const int k_most_questions = 50;
+
+class Asked {
+public:
+  Asked() { ++g_questions; }
+  ~Asked() { --g_questions; }
+  Asked(const Asked &) = delete;
+  Asked &operator=(const Asked &) = delete;
+};
+
 Admitted without_manager(const std::optional<Customer> &c) {
   return c && database::now() - c->checked_ns < k_patience_ns
              ? Admitted::Yes
@@ -87,12 +99,17 @@ IC_Task<Admitted> admit(std::string canister) {
   if (c && database::now() - c->checked_ns < k_check_ns)
     co_return Admitted::Yes;
   const auto stranger = g_strangers.find(canister);
-  if ((!c || c->checked_ns == 0) && stranger != g_strangers.end() &&
+  const bool unknown = !c || dropped(*c);
+  if (unknown && stranger != g_strangers.end() &&
       database::now() < stranger->second)
     co_return Admitted::No;
   // It gave no answer a moment ago: nobody waits for it again
   if (database::now() < g_silent_until) co_return without_manager(c);
 
+  // So that strangers can't fill the memory with mails that wait, or the queue
+  // to the manager
+  if (unknown && g_questions >= k_most_questions) co_return Admitted::Unclear;
+  const Asked counted;
   const std::optional<bool> known = co_await manager_knows(manager, canister);
   c = find(canister); // a controller or a second call can have changed it
   if (c && c->by_hand) co_return Admitted::Yes;
@@ -111,7 +128,7 @@ IC_Task<Admitted> admit(std::string canister) {
     co_return Admitted::Yes;
   }
   // It stays here, so that a stop holds when the manager has it again
-  if (c && c->checked_ns != 0) {
+  if (c && !dropped(*c)) {
     database::run("UPDATE customers SET checked_ns = 0 WHERE canister = ?",
                   canister);
     database::log(canister + " may not send: the manager does not have it");
@@ -119,6 +136,10 @@ IC_Task<Admitted> admit(std::string canister) {
   if (g_strangers.size() >= k_most_strangers) g_strangers.clear();
   g_strangers[canister] = now + k_hour_ns;
   co_return Admitted::No;
+}
+
+bool dropped(const Customer &customer) {
+  return !customer.by_hand && customer.checked_ns == 0;
 }
 
 std::optional<Customer> find(const std::string &canister) {

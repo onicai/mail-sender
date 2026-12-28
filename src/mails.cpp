@@ -78,7 +78,6 @@ public:
 // The mails whose mail server the manager is asked about. They have no row yet,
 // and a second call may not hear "later" while the first one can still send.
 std::set<std::string> g_asking;
-const size_t k_most_asking = 50; // each can hold a few MB
 
 class Asking {
 public:
@@ -250,6 +249,11 @@ std::string tags(const std::string &canister, int64_t id) {
 const char *const k_all_full =
     "The limit for all mail servers together is reached for today.";
 
+std::string limit_reached(uint64_t limit) {
+  return "Your mail server reached its limit of " + std::to_string(limit) +
+         " recipients in 24 hours.";
+}
+
 // Why a mail can't go out now, or empty
 std::string why_later(const std::string &canister, const std::string &domain,
                       size_t recipients) {
@@ -264,8 +268,7 @@ std::string why_later(const std::string &canister, const std::string &domain,
            "is missing.";
   const uint64_t limit = customers::limit(*customer);
   if (customers::used(canister) + recipients > limit)
-    return "Your mail server reached its limit of " + std::to_string(limit) +
-           " recipients in 24 hours.";
+    return limit_reached(limit);
   if (customers::total_used() + recipients > customers::total_limit())
     return k_all_full;
   if (database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
@@ -381,11 +384,6 @@ IC_Async relay_send_async() {
     reply(ic_api, {"sending", ""});
     co_return;
   }
-  // Each holds its mail while the manager is asked
-  if (g_asking.size() >= k_most_asking && !customers::find(canister)) {
-    reply(ic_api, {"later", k_not_now});
-    co_return;
-  }
   const Asking asking(key);
   const int64_t began = now();
   const customers::Admitted admitted = co_await customers::admit(canister);
@@ -436,7 +434,8 @@ IC_Async relay_send_async() {
     }
     // What a controller stopped meanwhile stays stopped
     const std::optional<Customer> customer = customers::find(canister);
-    if (!gate::stopped().empty() || !customer || !customer->stopped.empty()) {
+    if (!gate::stopped().empty() || !customer || !customer->stopped.empty() ||
+        customers::dropped(*customer)) {
       reply(ic_api, later(id, "Sending is paused at the moment."));
       co_return;
     }
@@ -445,7 +444,13 @@ IC_Async relay_send_async() {
       reply(ic_api, later(id, k_not_now));
       co_return;
     }
-    // Amazon can have named a lower quota. This mail is counted already.
+    // A controller or Amazon can have set a lower limit. This mail is counted
+    // already.
+    const uint64_t limit = customers::limit(*customer);
+    if (customers::used(canister) > limit) {
+      reply(ic_api, later(id, limit_reached(limit)));
+      co_return;
+    }
     if (customers::total_used() > customers::total_limit()) {
       reply(ic_api, later(id, k_all_full));
       co_return;
@@ -460,6 +465,8 @@ IC_Async relay_send_async() {
   request.body = std::move(body) + tags(canister, id);
   // An error can name every recipient
   request.max_response_bytes = 32'768;
+  const std::string signer = keys::in_use();
+  const std::optional<int64_t> serial = keys::serial(signer);
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
@@ -488,7 +495,9 @@ IC_Async relay_send_async() {
     end(id, "rejected", verdict.reason);
     break;
   case Verdict::Kind::CloseGate:
-    gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
+    // What Amazon says about a key that is gone or replaced stops nobody
+    if (keys::used(signer) && keys::serial(signer) == serial)
+      gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
     [[fallthrough]];
   case Verdict::Kind::Later:
   case Verdict::Kind::WhoIsPaused:
