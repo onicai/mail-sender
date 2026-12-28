@@ -50,10 +50,16 @@ const int64_t k_silence_ns = 300 * database::k_second_ns;
 int g_questions = 0;
 const int k_most_questions = 50;
 
+// Answers can come in another order than the questions: when the question of
+// each one's last answer was asked. Empty when no question is open.
+std::map<std::string, int64_t> g_answered;
+
 class Asked {
 public:
   Asked() { ++g_questions; }
-  ~Asked() { --g_questions; }
+  ~Asked() {
+    if (--g_questions == 0) g_answered.clear();
+  }
   Asked(const Asked &) = delete;
   Asked &operator=(const Asked &) = delete;
 };
@@ -121,10 +127,11 @@ IC_Task<Admitted> admit(std::string canister) {
     g_silent_until = now + k_silence_ns;
     co_return without_manager(c);
   }
-  // Two answers can come in the wrong order: a no from meanwhile holds
-  const auto refused = g_strangers.find(canister);
-  if (refused != g_strangers.end() && refused->second >= asked_ns + k_hour_ns)
-    co_return Admitted::No;
+  int64_t &answered = g_answered[canister];
+  // The answer to a later question holds
+  if (asked_ns < answered)
+    co_return c && !dropped(*c) ? Admitted::Yes : Admitted::No;
+  answered = asked_ns;
   if (*known) {
     if (!c) database::log(canister + " is new, by the manager");
     database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "

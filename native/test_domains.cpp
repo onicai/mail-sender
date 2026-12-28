@@ -532,6 +532,7 @@ void test_daily_look() {
     g_world.moves = "";
     expect_not(test, native::call(test, customers_list, "customers", "()"),
                "paused it");
+    expect(test, CALL(test, status, "()"), "waiting = \"\"");
     set(test, "account", "123456789012");
     g_world.paused_tenants.clear();
     CALL(test, test_key, "(\"" + KEY_ID + "\")");
@@ -728,17 +729,28 @@ void test_the_manager(MockIC &mock_ic) {
     set(test, "manager", MANAGER);
   }
   {
-    const std::string test = "a no that is overtaken by an older yes";
-    mock_ic.set_auto_drain(false);
-    manager_says(mock_ic, who, true);
-    const auto no = start(test, 82'200);
-    manager_says(mock_ic, who, false);
-    const auto yes = start(test, 82'201);
-    mock_ic.drain();
-    expect(test, heard(test, no), "rejected");
-    expect(test, heard(test, yes), "rejected");
-    mock_ic.set_auto_drain(true);
+    const std::string test = "answers in another order than the questions";
+    const auto two = [&](int number, bool first_ended) {
+      mock_ic.set_auto_drain(false);
+      const auto first = start(test, number);
+      later(test, -10); // so the second one is the older question
+      const auto second = start(test, number + 1);
+      manager_says(mock_ic, who, first_ended);
+      mock_ic.drain_one();
+      manager_says(mock_ic, who, !first_ended);
+      mock_ic.drain();
+      const std::string said = heard(test, first) + " | " + heard(test, second);
+      mock_ic.set_auto_drain(true);
+      return said;
+    };
+    later(test, k_day + 60);
+    std::string said = two(82'200, true);
+    expect(test, said.substr(0, said.find('|')), "rejected");
+    expect(test, said.substr(said.find('|')), "rejected");
     later(test, 3700);
+    said = two(82'300, false);
+    expect(test, said.substr(0, said.find('|')), "not ready");
+    expect(test, said.substr(said.find('|')), "not ready");
     expect(test, send(test, who), "not ready");
   }
   {
