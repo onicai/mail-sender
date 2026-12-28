@@ -19,8 +19,7 @@ env:
   DIDC_SHA256: "9990d2646a2b023df50c8765fd34e43951ba947303d3ce9d06590b2d58e89469"
 
 jobs:
-  # Everything in one job: a private repository pays for each started minute of
-  # each job
+  # Everything in one job: they share the toolchain and the build
   tests:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
