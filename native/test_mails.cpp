@@ -264,6 +264,30 @@ void test_slow_question(MockIC &mock_ic) {
   CALL(test, dev_clock, "(0)");
 }
 
+void test_answer_about_an_old_key(MockIC &mock_ic) {
+  const std::string test = "an answer about a key that is gone changes nothing";
+  amazon_is_silent();
+  send(test, numbered());
+  CALL(test, dev_clock, "(61)");
+  amazon_says(200, R"({"SendingEnabled":true,)"
+                   R"("SendQuota":{"Max24HourSend":10}})");
+  const std::string args = encoded(test, "relaySend", numbered().args());
+  mock_ic.set_auto_drain(false);
+  const auto call = mock_ic.start_call(test, relaySend, args, CUSTOMER);
+  CALL(test, remove_key, "(\"" + KEY_ID + "\")");
+  mock_ic.drain();
+  mock_ic.set_auto_drain(true);
+  expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)), "later");
+  const std::string now = CALL(test, status, "()");
+  expect(test, now, "limit_today = 5_000");
+  expect(test, now, "waiting = \"no clear answer");
+  amazon_says(200, k_account);
+  CALL(test, set_key,
+       "(record { access_key_id = \"" + KEY_ID + "\"; secret_access_key = \"" +
+           SECRET + "\" })");
+  CALL(test, dev_clock, "(0)");
+}
+
 void test_overlap(MockIC &mock_ic) {
   const std::string test = "a second call while the first is open";
   sent_ok();
@@ -468,6 +492,7 @@ void test_mails(MockIC &mock_ic) {
   test_answers();
   test_doubt();
   test_slow_question(mock_ic);
+  test_answer_about_an_old_key(mock_ic);
   test_overlap(mock_ic);
   test_stops();
   test_limits();

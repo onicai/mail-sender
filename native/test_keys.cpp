@@ -78,7 +78,7 @@ void test_keys(MockIC &mock_ic) {
     amazon_says(200, k_account);
   }
   {
-    const std::string test = "a stopped account stops all sending, by any try";
+    const std::string test = "a stopped account stops all sending";
     amazon_says(200, R"({"SendingEnabled":false})");
     expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"),
            "Amazon has stopped our account");
@@ -87,6 +87,18 @@ void test_keys(MockIC &mock_ic) {
     amazon_says(200, k_account);
     CALL(test, test_key, "(\"" + KEY_ID + "\")");
     expect(test, CALL(test, status, "()"), "waiting = \"\"");
+  }
+  {
+    const std::string test = "a key of a stopped account is not used";
+    amazon_says(200, R"({"SendingEnabled":false})");
+    const std::string id = "AKIDSTOPPEDSTOPPED";
+    expect(test, CALL(test, set_key, key(id, std::string(40, 'x'))),
+           "not used: Amazon has stopped our account");
+    const std::string now = CALL(test, status, "()");
+    expect(test, now, "waiting = \"\"");
+    expect(test, now, "limit_today = 800");
+    CALL(test, remove_key, "(\"" + id + "\")");
+    amazon_says(200, k_account);
   }
   {
     const std::string test = "an answer about a secret that was replaced";

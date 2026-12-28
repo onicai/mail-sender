@@ -58,6 +58,11 @@ bool used(const std::string &id) {
                           id) != 0;
 }
 
+std::string in_use() {
+  database::Query query("SELECT id FROM keys WHERE used = 1");
+  return query.next() ? query.text(0) : "";
+}
+
 void use(const std::string &id) {
   database::run("UPDATE keys SET used = (id = ?)", id);
 }

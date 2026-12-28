@@ -32,6 +32,7 @@ bool known(const std::string &id);
 // Empty when it is not here.
 std::optional<int64_t> added(const std::string &id);
 bool used(const std::string &id);
+std::string in_use();            // the id of the one that signs, or empty
 void use(const std::string &id); // from now on, instead of the other one
 bool remove(const std::string &id);
 
