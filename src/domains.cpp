@@ -247,8 +247,14 @@ void only_for(const std::string &owner, const std::string &name,
       "problem = CASE WHEN state = 'ready' AND canister <> ?3 THEN "
       "'The domain names another mail server now.' ELSE problem END, "
       "state = CASE WHEN state = 'ready' AND canister <> ?3 THEN 'website' "
-      "ELSE state END WHERE name = ?1 AND canister <> ?2",
-      name, owner, looking);
+      "ELSE state END, next_ns = CASE WHEN state = 'ready' THEN "
+      "min(next_ns, ?4) ELSE next_ns END WHERE name = ?1 AND canister <> ?2",
+      name, owner, looking, now() + k_again_ns);
+  // The owner does not wait for its daily look, and one that lost the domain by
+  // a mistake is back soon
+  database::run("UPDATE domains SET next_ns = min(next_ns, ?) WHERE name = ? "
+                "AND canister = ? AND state <> 'ready'",
+                now() + k_again_ns, name, owner);
 }
 
 // `round` is when the round began: a later one can be running by the end

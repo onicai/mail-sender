@@ -448,7 +448,10 @@ void test_somebody_elses() {
     is(test, look(test, SECOND), "website");
     expect(test, send(test, FIRST), "not ready");
     g_world.files[NAME] = FIRST;
-    is(test, look(test, FIRST), "ready");
+    // It was a mistake: it is back within the hour, without a question
+    later(test, 3700);
+    CALL(test, dev_work, "()");
+    expect(test, send(test, FIRST), "variant { sent }");
   }
   {
     const std::string test = "the old mail server does not come back by itself";
@@ -801,6 +804,29 @@ void test_the_manager(MockIC &mock_ic) {
     set(test, "manager", MANAGER);
   }
   {
+    const std::string test = "a mail while the manager is taken away";
+    mock_ic.set_auto_drain(false);
+    const auto call = start(test, 82'140);
+    set(test, "manager", "");
+    mock_ic.drain();
+    expect(test, heard(test, call), "not clear yet");
+    mock_ic.set_auto_drain(true);
+    expect(test, CALL(test, customers_list, "()"), "dropped = true");
+    set(test, "manager", MANAGER);
+  }
+  {
+    const std::string test = "a manager without an answer holds up no mail";
+    mock_ic.expect_call(MANAGER, "deployment",
+                        MockIC::MockResponse::reject(2, "busy"));
+    mock_ic.set_auto_drain(false);
+    const auto call = start(test, 82'145);
+    later(test, 11); // as long as it can take
+    mock_ic.drain();
+    expect(test, heard(test, call), "not ready");
+    mock_ic.set_auto_drain(true);
+    later(test, 301); // it is not asked again before
+  }
+  {
     const std::string test = "a manager that is too slow for the mail";
     mock_ic.set_auto_drain(false);
     const auto call = start(test, 82'150);
@@ -950,6 +976,8 @@ void test_hostile_answers() {
     };
     check(test, left(200, FIRST + "\r\n") == "200 " + FIRST, "a good one");
     check(test, left(200, "<html>") == "404 ", "a page");
+    check(test, left(200, "not-a-canister") == "404 ", "no id");
+    check(test, left(200, FIRST + "-") == "404 ", "an id that is cut");
     check(test, left(200, FIRST + " " + SECOND) == "404 ", "two ids");
     check(test, left(302, FIRST) == "404 ", "a way elsewhere");
     check(test, left(404, FIRST) == "404 ", "no file");

@@ -34,6 +34,22 @@ IC_Task<Named> read(std::string domain) {
   co_return out;
 }
 
+namespace {
+
+// Has the form of a canister's id: five characters, a -, and so on
+bool like_an_id(const std::string &text) {
+  if (text.empty() || text.size() > k_max_id || text.back() == '-')
+    return false;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    const bool letter = (c >= 'a' && c <= 'z') || (c >= '2' && c <= '7');
+    if (i % 6 == 5 ? c != '-' : !letter) return false;
+  }
+  return text.size() > 6;
+}
+
+} // namespace
+
 IC_HttpOutcallResponse agreed(const IC_HttpOutcallResponse &response) {
   IC_HttpOutcallResponse out;
   // Busy, broken, or not willing to talk to a canister: that says nothing
@@ -45,10 +61,7 @@ IC_HttpOutcallResponse agreed(const IC_HttpOutcallResponse &response) {
   std::string text(response.body.begin(), response.body.end());
   while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
     text.pop_back();
-  if (response.status != 200 || text.empty() || text.size() > k_max_id ||
-      text.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") !=
-          std::string::npos)
-    return out;
+  if (response.status != 200 || !like_an_id(text)) return out;
   out.status = 200;
   out.body.assign(text.begin(), text.end());
   return out;
