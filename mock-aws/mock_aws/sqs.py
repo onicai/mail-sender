@@ -75,6 +75,14 @@ class Queue:
             raise Refusal(400, "TooManyEntriesInBatchRequest", "")
         if len(set(ids)) != len(ids):
             raise Refusal(400, "BatchEntryIdsNotDistinct", "")
-        receipts = {entry["ReceiptHandle"] for entry in entries}
+        good = [one for one in entries if one["ReceiptHandle"].startswith("receipt-")]
+        receipts = {one["ReceiptHandle"] for one in good}
         self.messages = [m for m in self.messages if m.receipt not in receipts]
-        return {"Successful": [{"Id": one} for one in ids], "Failed": []}
+        return {
+            "Successful": [{"Id": one["Id"]} for one in good],
+            "Failed": [
+                {"Id": one["Id"], "Code": "ReceiptHandleIsInvalid", "SenderFault": True}
+                for one in entries
+                if one not in good
+            ],
+        }

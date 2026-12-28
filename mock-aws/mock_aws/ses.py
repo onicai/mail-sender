@@ -367,8 +367,8 @@ class Ses:  # pylint: disable=too-many-instance-attributes
         tags = {tag["Name"]: tag["Value"] for tag in params.get("EmailTags", [])}
         if not all(
             re.fullmatch(r"[A-Za-z0-9_.@-]{1,256}", text)
-            for pair in tags.items()
-            for text in pair
+            for name, value in tags.items()
+            for text in (name.removeprefix("ses:feedback-id-"), value)
         ):
             raise Refusal(400, "BadRequestException", "Invalid message tag")
         mail = Mail(

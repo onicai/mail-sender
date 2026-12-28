@@ -98,7 +98,7 @@ def outcomes(mail: Mail, all_mail: str) -> List[Tuple[str, Dict[str, Any]]]:
 def event(mail: Mail, kind: str, rest: Dict[str, Any], account: str) -> Dict[str, Any]:
     tags = {name: [value] for name, value in mail.tags.items()}
     tags["ses:configuration-set"] = [mail.configuration_set]
-    tags["ses:from-domain"] = [mail.sender.rpartition("@")[2]]
+    tags["ses:from-domain"] = [mail.sender.rpartition("@")[2].rstrip("> ")]
     tags["ses:source-ip"] = ["192.0.2.0"]
     tags["ses:caller-identity"] = ["mail-sender"]
     headers = {"From": mail.sender, "Subject": mail.subject}

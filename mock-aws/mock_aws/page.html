@@ -13,6 +13,7 @@
   select, input, button { font: inherit; padding: 4px 8px; }
   details { border-top: 1px solid #8886; padding: 8px 0; }
   summary { cursor: pointer; }
+  pre { white-space: pre-wrap; }
   iframe { width: 100%; height: 240px; border: 1px solid #8886; background: #fff; }
   small { opacity: 0.75; }
   .bad { color: #d33; }
@@ -72,10 +73,14 @@
       Files: one.attachments.map((file) => `${file.name} (${file.size} bytes)`).join(", "),
     };
     for (const [name, value] of Object.entries(lines)) if (value) box.append(make("div", `${name}: ${value}`));
+    if (!one.html) {
+      box.append(make("pre", one.text));
+      return box;
+    }
     // No scripts and no requests: the mail is somebody's content
     const frame = make("iframe", "", { title: "The mail" });
     frame.setAttribute("sandbox", "");
-    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` + (one.html || one.text);
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` + one.html;
     box.append(frame);
     return box;
   }

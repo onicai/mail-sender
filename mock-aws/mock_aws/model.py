@@ -83,7 +83,8 @@ def problems(  # pylint: disable=too-many-return-statements
     if kind == "boolean":
         return [] if isinstance(value, bool) else [f"{where}: no boolean"]
     if kind in ("integer", "long", "double", "float", "timestamp"):
-        good = isinstance(value, (int, float)) and not isinstance(value, bool)
+        kinds = int if kind in ("integer", "long") else (int, float)
+        good = isinstance(value, kinds) and not isinstance(value, bool)
         return _size(shape, value, where) if good else [f"{where}: no number"]
     if not isinstance(value, str):
         return [f"{where}: no text"]

@@ -15,6 +15,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectionClosedError
 
 from mock_aws import access
+from mock_aws.model import Refusal, problems
 from mock_aws.server import Mock
 
 CUSTOMER = "aaaaa-aaaaa-aaaaa-aaaaa-cai"
@@ -215,6 +216,26 @@ def test__a_domain_in_use_is_not_deleted(mock: Mock) -> None:
     assert error(ses.delete_tenant_resource_association, **use) == "NotFoundException"
     ses.delete_email_identity(**one)
     assert error(ses.get_email_identity, **one) == "NotFoundException"
+
+
+def test__requests_that_make_no_sense(mock: Mock) -> None:
+    sqs = client(mock, "sqs")
+    url = "https://sqs.us-east-2.amazonaws.com/123456789012/mail-sender-reports"
+    mock.queue.put("one")
+    entry = {"Id": "0", "ReceiptHandle": ""}
+    got = sqs.delete_message_batch(QueueUrl=url, Entries=[entry])
+    assert [one["Id"] for one in got["Failed"]] == ["0"]
+    assert len(mock.queue.messages) == 1
+    shape = sqs.meta.service_model.operation_model("ReceiveMessage").input_shape
+    asked = {"QueueUrl": url, "MaxNumberOfMessages": 1.5}
+    assert "no number" in str(problems(shape, asked, ""))
+    with pytest.raises(Refusal):
+        access.check_date("20261301T000000Z", "20261301")
+    before = mock.settings.down
+    for wrong in ({"down": [123]}, {"sites": {"a.example": None}}):
+        with pytest.raises(ValueError):
+            mock.settings.change(wrong)
+    assert mock.settings.down == before
 
 
 def test__a_virus_is_rejected_later(mock: Mock) -> None:

@@ -50,10 +50,7 @@ def check_signature(
         raise Refusal(403, "InvalidSignatureException", "Credential of another scope")
     at = headers.get("x-amz-date", "")
     signed = names.split(";")
-    if not re.fullmatch(r"\d{8}T\d{6}Z", at) or at[:8] != date:
-        raise Refusal(403, "IncompleteSignatureException", "x-amz-date")
-    if abs(time.time() - calendar.timegm(time.strptime(at, "%Y%m%dT%H%M%SZ"))) > 300:
-        raise Refusal(403, "InvalidSignatureException", "Signature expired")
+    check_date(at, date)
     must = {"host"} | {name for name in headers if name.startswith("x-amz-")}
     if not must <= set(signed):
         raise Refusal(403, "InvalidSignatureException", "Not all headers are signed")
@@ -64,6 +61,17 @@ def check_signature(
             "The request signature we calculated does not match the signature "
             "you provided.",
         )
+
+
+def check_date(at: str, date: str) -> None:
+    try:
+        made = calendar.timegm(time.strptime(at, "%Y%m%dT%H%M%SZ"))
+    except ValueError:
+        made = None
+    if made is None or len(at) != 16 or at[:8] != date:
+        raise Refusal(403, "IncompleteSignatureException", "x-amz-date")
+    if abs(time.time() - made) > 300:
+        raise Refusal(403, "InvalidSignatureException", "Signature expired")
 
 
 def _signature(  # pylint: disable=too-many-arguments, too-many-positional-arguments

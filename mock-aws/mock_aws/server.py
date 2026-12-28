@@ -70,6 +70,12 @@ class Settings:  # pylint: disable=too-many-instance-attributes
             now = getattr(self, name, None) if name in asdict(self) else None
             if now is None or not isinstance(value, type(now)):
                 raise ValueError(f"{name}: no such setting, or a wrong value")
+            inside = value.values() if isinstance(value, dict) else value
+            kinds = (str, int) if name == "sites" else str
+            if isinstance(value, (list, dict)) and not all(
+                isinstance(one, kinds) and not isinstance(one, bool) for one in inside
+            ):
+                raise ValueError(f"{name}: a wrong value in it")
             if name in self.ALLOWED and value not in self.ALLOWED[name]:
                 raise ValueError(f"{name}: one of {', '.join(self.ALLOWED[name])}")
         for name, value in changes.items():

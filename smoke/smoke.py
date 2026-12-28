@@ -94,14 +94,16 @@ class Setup:
                     f'is left of it with: cd "{self.folder}" && icp network stop'
                 )
             shutil.rmtree(self.folder)
+        elif self.folder.exists() and any(self.folder.iterdir()):
+            raise RuntimeError(f"{self.folder} has other files. Name an empty folder")
         self.folder.mkdir(parents=True, exist_ok=True)
+        project.write_text(PROJECT, encoding="utf-8")
         for name in WASMS:
             shutil.copyfile(wasms / name, self.folder / name)
         self.quick = (wasms / TEST_SERVER).is_file()
         server = TEST_SERVER if self.quick else REAL_SERVER
         shutil.copyfile(wasms / server, self.folder / "mail-server.wasm")
         print(f"The mail server is {server}")
-        (self.folder / "icp.yaml").write_text(PROJECT, encoding="utf-8")
         if self.identity not in self.icp("identity", "list", local=False).split():
             # A key for a local network only
             self.icp(
@@ -345,16 +347,22 @@ def main(arguments: Optional[List[str]] = None) -> int:
     mock = Mock()
     mock.start()
     try:
-        setup.start(options.wasms)
+        return run(setup, mock, options.wasms, options.check)
+    finally:
+        mock.close()
+
+
+def run(setup: Setup, mock: Mock, wasms: Path, check: bool) -> int:
+    try:
+        setup.start(wasms)
     except RuntimeError as problem:
         print(problem)
-        mock.close()
         return 1
     try:
         setup.install()
         setup.connect(mock)
         setup.domain_ready()
-        if options.check:
+        if check:
             Check(setup, mock).run()
             print("All fine")
         else:
@@ -363,7 +371,6 @@ def main(arguments: Optional[List[str]] = None) -> int:
         pass
     finally:
         setup.stop()
-        mock.close()
     return 0
 
 
