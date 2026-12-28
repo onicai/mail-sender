@@ -12,7 +12,7 @@
 
 namespace queue {
 
-// Why the last receive() failed, for the log
+// Why the last call failed, for the log
 std::string problem();
 
 struct Message {
@@ -23,6 +23,7 @@ struct Message {
 // Up to 10 messages, which nobody else gets for a while; null without a clear
 // answer. A message that is not removed comes back.
 IC_Task<std::optional<std::vector<Message>>> receive();
-IC_Task<void> remove(std::vector<Message> messages);
+// Whether all of them are gone
+IC_Task<bool> remove(std::vector<Message> messages);
 
 } // namespace queue
