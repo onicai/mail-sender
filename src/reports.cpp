@@ -436,11 +436,10 @@ IC_Async read_queue() {
       database::log(std::to_string(strange) +
                     " messages in the queue are no reports");
     // What happened above is saved before the messages go
-    if (!co_await queue::remove(*messages)) {
-      failing("queue.stuck_ns", "Amazon's reports can't be deleted");
-      break;
-    }
-    set_number("queue.stuck_ns", 0);
+    // Those that stay are hidden for a while, so the next ones are read all the
+    // same
+    if (co_await queue::remove(*messages)) set_number("queue.stuck_ns", 0);
+    else failing("queue.stuck_ns", "Amazon's reports can't be deleted");
   }
   database::run("DELETE FROM incidents WHERE at_ns < ?", now() - k_week_ns);
   if (const int64_t missing = unreported(); missing != 0)
