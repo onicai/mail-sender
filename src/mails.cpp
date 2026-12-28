@@ -290,6 +290,20 @@ std::string why_later(const std::string &canister, const std::string &domain,
 const char *const k_not_now = "The mail provider does not take mail at the "
                               "moment.";
 
+// How an earlier try ended that its answer called "later", when Amazon's reports
+// said otherwise since: sent, or refused for good
+std::optional<Status> earlier(const std::string &canister,
+                              const std::string &outbox_id) {
+  // It has the mail's number, a slash and its own id. The character after the
+  // slash is 0.
+  Query query("SELECT state, reason FROM mails WHERE canister = ?1 AND "
+              "outbox_id > ?2 || '/' AND outbox_id < ?2 || '0' AND state IN "
+              "('sent', 'rejected') ORDER BY state = 'rejected' LIMIT 1",
+              canister, outbox_id);
+  if (!query.next()) return std::nullopt;
+  return Status{query.text(0), query.text(1)};
+}
+
 // How a mail server names a mail
 struct Name {
   std::string canister;
@@ -475,6 +489,12 @@ IC_Async relay_send_async() {
     }
   }
 
+  // Amazon's report on an earlier try can have come while this one waited
+  if (earlier(canister, outbox_id)) {
+    reply(ic_api, later(id, name, k_not_now));
+    co_return;
+  }
+
   aws::Request request;
   request.service = "ses";
   request.method = "POST";
@@ -547,7 +567,8 @@ std::optional<Status> known(const std::string &canister,
   const std::string state = found ? query.text(0) : "";
   if (state == "sent" || state == "rejected")
     return Status{state, query.text(1)};
-  if (reports::any_left(canister, outbox_id)) return Status{"sent", ""};
+  if (const std::optional<Status> before = earlier(canister, outbox_id))
+    return before;
   if (!found) return std::nullopt;
   const int64_t doubt_ns =
       static_cast<int64_t>(settings::get().doubt_minutes) * 60 * k_second_ns;

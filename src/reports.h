@@ -25,8 +25,6 @@ bool take(const std::string &message);
 // mail mean that it went twice.
 void numbered(int64_t id, const std::string &amazon_id);
 
-// Whether one of the tries of a mail left, also when its answer said no
-bool any_left(const std::string &canister, const std::string &outbox_id);
 // To call when the try `id` turns out to have left: marks it when another one
 // left too
 void count_twice(int64_t id);

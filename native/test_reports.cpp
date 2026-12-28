@@ -18,6 +18,9 @@ namespace {
 const std::string MAIL_SERVER = "rkp4c-7iaaa-aaaaa-aaaca-cai";
 const std::string FROM = "alarms@ours.example";
 const int k_day = 86'400;
+const std::string k_account =
+    R"({"SendingEnabled":true,"ProductionAccessEnabled":true,)"
+    R"("EnforcementStatus":"HEALTHY","SendQuota":{"Max24HourSend":100000}})";
 
 int g_clock = 0;
 int g_outbox = 50'000;
@@ -374,7 +377,44 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     two.amazon_id = "0100-two";
     g_amazon.queue = {event(one, "Send"), event(two, "Send")};
     work(test);
-    expect(test, now(test), "twice = " + std::to_string(went + 1));
+    expect(test, now(test), "twice = " + std::to_string(++went));
+  }
+  {
+    const std::string test = "a report on the first try while the second waits";
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    g_amazon.send_status = 500;
+    send(test); // so that the next one waits for the question
+    g_amazon.send_status = 200;
+    later(test, 61);
+    outcall::set_answerer(nullptr);
+    amazon_says(200, k_account);
+    mock_ic.set_auto_drain(false);
+    const auto call = mock_ic.start_call(
+        test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
+        MAIL_SERVER);
+    outcall::set_answerer(answer);
+    check(test, mock_ic.pending_calls() == 1, "it does not wait");
+    g_amazon.queue = {event(mail, "Send")};
+    CALL(test, dev_work, "()");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
+           "{ sent }");
+    expect(test, now(test), "waiting = \"\"");
+    expect(test, now(test), "twice = " + std::to_string(went));
+  }
+  {
+    const std::string test = "Amazon took it, said later, and then refused it";
+    g_amazon.send_status = 429;
+    const Sent mail = send(test);
+    g_amazon.send_status = 200;
+    g_amazon.queue = {
+        event(mail, "Send"),
+        event(mail, "Reject", R"(,"reject":{"reason":"Bad content"})")};
+    work(test);
+    expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
+           "Bad content");
   }
   {
     const std::string test = "a mail without a report raises an alarm";
@@ -539,10 +579,7 @@ void test_queue_and_account(MockIC &mock_ic) {
     // One answer for all, and only with drain(): it says that the account is
     // well, and as an answer to a mail it makes no sense
     outcall::set_answerer(nullptr);
-    amazon_says(200, R"({"SendingEnabled":true,)"
-                     R"("ProductionAccessEnabled":true,)"
-                     R"("EnforcementStatus":"HEALTHY",)"
-                     R"("SendQuota":{"Max24HourSend":100000}})");
+    amazon_says(200, k_account);
     const std::string args =
         encoded(test, "relaySend", mail_of(std::to_string(++g_outbox)));
     mock_ic.set_auto_drain(false);

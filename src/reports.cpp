@@ -453,10 +453,6 @@ void numbered(int64_t id, const std::string &amazon_id) {
     went_twice(id);
 }
 
-bool any_left(const std::string &canister, const std::string &outbox_id) {
-  return tries_left(canister, outbox_id, 0);
-}
-
 void count_twice(int64_t id) {
   std::string canister, outbox_id;
   {
