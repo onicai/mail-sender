@@ -326,8 +326,8 @@ void test_doubt_and_twice(MockIC &mock_ic) {
            "variant { sent }");
     g_amazon.queue = {event(mail, "Send")};
     work(test);
-    expect(test, now(test), "twice = 2");
     expect(test, told(mock_ic), mail.outbox_id);
+    expect(test, now(test), "twice = 2");
     g_amazon.queue = {event(mail, "Delivery")};
     work(test);
     check(test, told(mock_ic).empty(), "it was told again");
