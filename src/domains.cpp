@@ -193,7 +193,8 @@ void forget_place(const std::string &name) {
   database::run("UPDATE places SET tokens = '', zone = '', found = '' WHERE "
                 "name = ?",
                 name);
-  database::run("UPDATE domains SET placed = '' WHERE name = ?", name);
+  database::run("UPDATE domains SET placed = '', records_ns = 0 WHERE name = ?",
+                name);
 }
 
 void save(const Domain &d, int64_t next_ns) {
@@ -280,6 +281,7 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   }
 
   const std::string placed = ses::where();
+  const std::string set = settings::get().configuration_set;
   if (ours && verified && (placed.empty() || d->placed != placed)) {
     if (placed.empty()) {
       trouble = "Sending is not set up yet at our side.";
@@ -289,7 +291,8 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
       database::run("INSERT OR IGNORE INTO uses(name, canister) VALUES(?, ?)",
                     name, canister);
       std::string problem = co_await ses::make_tenant(canister);
-      if (problem.empty()) problem = co_await ses::let_send(canister, name);
+      if (problem.empty())
+        problem = co_await ses::let_send(canister, name, set);
       if (problem.empty()) {
         d->placed = placed;
       } else {
@@ -322,6 +325,9 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
         "UPDATE domains SET worked = 0 WHERE name = ? AND canister = ?", name,
         canister);
   }
+
+  // What Amazon found was perhaps at the place that we left
+  if (setup() != before) d->records_ns = 0;
 
   const bool proved = now() - d->proved_ns < k_patience_ns;
   const bool there = verified && now() - d->records_ns < k_patience_ns;
@@ -460,9 +466,10 @@ std::string want(const std::string &name, const std::string &canister) {
                       "worked = 0 ORDER BY proved_ns <> 0, alive_ns LIMIT 1)",
                       canister) == 0)
       return "This mail server sends for too many domains already.";
-    database::run("INSERT INTO domains(name, canister, state) "
-                  "VALUES(?, ?, 'preparing')",
-                  name, canister);
+    // The first look comes below, if there is one left today
+    database::run("INSERT INTO domains(name, canister, state, next_ns) "
+                  "VALUES(?, ?, 'preparing', ?)",
+                  name, canister, now() + k_day_ns);
   }
   database::run("UPDATE domains SET alive_ns = ? WHERE name = ? AND canister = "
                 "?",
@@ -552,7 +559,7 @@ bool ready(const std::string &name, const std::string &canister) {
 void look_again(bool other_place) {
   if (other_place) {
     database::run("UPDATE places SET tokens = '', zone = '', found = ''");
-    database::run("UPDATE domains SET placed = ''");
+    database::run("UPDATE domains SET placed = '', records_ns = 0");
   }
   database::run("UPDATE domains SET next_ns = 0");
 }

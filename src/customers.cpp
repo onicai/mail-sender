@@ -173,13 +173,19 @@ std::vector<Customer> list() {
   return out;
 }
 
+void other_manager() {
+  g_strangers.clear();
+  g_silent_until = 0;
+}
+
 void put(const std::string &canister, bool trusted, uint64_t per_day) {
   database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
                 "by_hand, checked_ns) VALUES(?, ?, ?, ?, 1, 0) "
                 "ON CONFLICT(canister) DO UPDATE SET trusted = "
                 "excluded.trusted, per_day = excluded.per_day, by_hand = "
-                "by_hand OR checked_ns = 0",
-                canister, database::now(), trusted, per_day);
+                "by_hand OR checked_ns = 0 OR ?",
+                canister, database::now(), trusted, per_day,
+                settings::get().manager.empty());
   g_strangers.erase(canister);
 }
 

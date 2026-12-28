@@ -230,6 +230,7 @@ void set_settings() {
   if (other_region || s.account != before.account ||
       s.configuration_set != before.configuration_set)
     domains::look_again(other_region || s.account != before.account);
+  if (s.manager != before.manager) customers::other_manager();
   if (other_region) {
     // What Amazon allows us is another number there: no mail before it is asked
     database::set_number("account.quota", 0);

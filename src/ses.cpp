@@ -149,12 +149,12 @@ IC_Task<std::optional<bool>> tenant_paused(std::string name) {
   co_return status == "DISABLED";
 }
 
-IC_Task<std::string> let_send(std::string tenant, std::string domain) {
+IC_Task<std::string> let_send(std::string tenant, std::string domain,
+                              std::string configuration_set) {
   const std::string problem = co_await let_use(tenant, "identity/" + domain);
   if (!problem.empty()) co_return problem;
   // Amazon takes a tenant's mail only with a set that the tenant may use
-  co_return co_await let_use(tenant, "configuration-set/" +
-                                         settings::get().configuration_set);
+  co_return co_await let_use(tenant, "configuration-set/" + configuration_set);
 }
 
 IC_Task<std::string> let_send_no_more(std::string tenant, std::string domain) {
