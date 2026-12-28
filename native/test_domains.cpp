@@ -81,8 +81,9 @@ struct World {
   std::map<std::pair<std::string, uint16_t>, std::vector<std::string>> records;
   bool dns_answers = true;
   bool amazon_answers = true;
-  bool paused = false;      // Amazon takes no mail
-  bool cannot_look = false; // Amazon's own trouble with the DNS
+  bool says_verified = true; // it answers whether a domain is verified
+  bool paused = false;       // Amazon takes no mail
+  bool cannot_look = false;  // Amazon's own trouble with the DNS
   std::set<std::string> identities, tenants, verified, paused_tenants;
   std::set<std::pair<std::string, std::string>> uses;  // tenant and domain
   std::set<std::pair<std::string, std::string>> ended; // uses taken away
@@ -217,7 +218,11 @@ answer(const IC_HttpOutcallRequest &request) {
     g_world.asked.push_back(
         method + " " + path + " " + body +
         (request.is_replicated.value_or(true) ? " by all" : ""));
-    if (!g_world.amazon_answers) return std::nullopt;
+    if (!g_world.amazon_answers ||
+        (!g_world.says_verified && method == "GET" &&
+         path.find("/identities/") != std::string::npos &&
+         !request.is_replicated.value_or(true)))
+      return std::nullopt;
     return amazon(method, path, body);
   }
   g_world.asked.push_back(request.url);
@@ -382,6 +387,18 @@ void test_the_way_to_ready() {
     check(test, g_world.times("configuration-set/" + other) >= 1,
           "the customer may not use it");
   }
+}
+
+void test_another_account() {
+  const std::string test = "in another account the records count anew";
+  set(test, "account", "210987654321");
+  g_world.says_verified = false;
+  is(test, look(test), "records");
+  expect(test, send(test), "not ready");
+  g_world.says_verified = true;
+  is(test, look(test), "ready");
+  set(test, "account", "123456789012");
+  is(test, look(test), "ready");
 }
 
 void test_somebody_elses() {
@@ -607,7 +624,8 @@ void test_withdrawn() {
 }
 
 // What the manager's method deployment replies
-void manager_says(MockIC &mock_ic, const std::string &backend, bool ended) {
+void manager_says(MockIC &mock_ic, const std::string &backend, bool ended,
+                  const std::string &manager = MANAGER) {
   CandidTypeRecord r;
   r.append("canister", CandidTypePrincipal{backend.empty() ? FIRST : backend});
   r.append("group", CandidTypeNat64{uint64_t{3}});
@@ -617,7 +635,7 @@ void manager_says(MockIC &mock_ic, const std::string &backend, bool ended) {
   if (!backend.empty()) all.emplace_back(r);
   CandidArgs args;
   args.append(CandidTypeVecOf(r, all));
-  mock_ic.expect_call(MANAGER, "deployment",
+  mock_ic.expect_call(manager, "deployment",
                       MockIC::MockResponse::reply(
                           CandidSerialize(args).get_B().as_hex_string()));
 }
@@ -646,7 +664,14 @@ void test_the_manager(MockIC &mock_ic) {
     const std::string test = "another part of a deployment sends no mail";
     manager_says(mock_ic, SECOND, false);
     is(test, ask(test, who), "refused");
-    later(test, 3700);
+  }
+  {
+    const std::string test = "another manager is asked at once";
+    manager_says(mock_ic, who, false, SECOND);
+    set(test, "manager", SECOND);
+    is(test, ask(test, who), "preparing");
+    CALL(test, remove_customer, "(principal \"" + who + "\")");
+    set(test, "manager", MANAGER);
   }
   {
     const std::string test = "the manager gives no answer";
@@ -790,7 +815,26 @@ void test_the_manager(MockIC &mock_ic) {
     manager_says(mock_ic, who, false);
     expect(test, send(test, who), "paused for this mail server: held");
   }
-  set("no manager", "manager", "");
+  {
+    const std::string test = "without a manager a controller can keep it";
+    set(test, "manager", "");
+    expect(test, send(test, who), "rejected");
+    customer(test, who);
+    expect(test, send(test, who), "paused for this mail server: held");
+  }
+}
+
+void test_looks_a_day() {
+  const std::string test = "200 looks a day for a customer, new names too";
+  later(test, k_day);
+  const auto name = [](int i) { return "m" + std::to_string(i) + ".example"; };
+  for (int i = 1; i <= 200; ++i)
+    ask(test, SECOND, name(i));
+  CALL(test, dev_work, "()");
+  check(test, g_world.times(name(200)) > 0, "the last one was not looked at");
+  ask(test, SECOND, name(201));
+  CALL(test, dev_work, "()");
+  check(test, g_world.times(name(201)) == 0, "one too many");
 }
 
 void test_a_slow_look(MockIC &mock_ic) {
@@ -884,11 +928,13 @@ void test_domains(MockIC &mock_ic) {
     CALL(test, dev_work, "()");
   g_world.asked.clear();
   test_the_way_to_ready();
+  test_another_account();
   test_somebody_elses();
   test_daily_look();
   test_too_many();
   test_withdrawn();
   test_the_manager(mock_ic);
   test_a_slow_look(mock_ic);
+  test_looks_a_day();
   outcall::set_answerer(nullptr);
 }

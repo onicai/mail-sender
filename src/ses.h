@@ -30,7 +30,8 @@ IC_Task<std::string> delete_identity(std::string domain);
 IC_Task<std::string> make_tenant(std::string name);
 IC_Task<std::string> delete_tenant(std::string name);
 // So that this tenant may send as the domain, and with our configuration set
-IC_Task<std::string> let_send(std::string tenant, std::string domain);
+IC_Task<std::string> let_send(std::string tenant, std::string domain,
+                              std::string configuration_set);
 IC_Task<std::string> let_send_no_more(std::string tenant, std::string domain);
 
 // Whether Amazon paused this one tenant; null without a clear answer

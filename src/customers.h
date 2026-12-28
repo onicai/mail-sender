@@ -41,6 +41,9 @@ enum class Admitted {
 IC_Task<Admitted> admit(std::string canister);
 
 // Adds it by hand, or changes these two
+// Another manager can know whom the one before it did not
+void other_manager();
+
 void put(const std::string &canister, bool trusted, uint64_t per_day);
 bool remove(const std::string &canister);
 void set_people(const std::string &canister, uint64_t people);
