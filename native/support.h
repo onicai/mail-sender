@@ -56,7 +56,8 @@ std::string last_request();
 // Whether the last call made an outcall
 bool asked_amazon();
 
-// Every reply and trap so far, to look for what must be in none
+// Every reply so far, to look for what must be in none. Without the text of the
+// traps: the mock doesn't hand it out.
 const std::string &everything_said();
 
 } // namespace native

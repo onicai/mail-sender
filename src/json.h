@@ -28,7 +28,8 @@ struct Value {
   const Value &operator[](const std::string &name) const;
 };
 
-// Null when it is no JSON, or nested deeper than 32
+// Null when it is no JSON, or nested deeper than 32. Bytes that are no UTF-8
+// stay in a text as they came: names::cleaned() is for what we show.
 std::optional<Value> parse(const std::string &text);
 
 } // namespace json

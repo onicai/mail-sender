@@ -104,7 +104,9 @@ def test__two_calls_at_once_send_one_mail(server: FakeAmazon) -> None:
     for one in calls:
         one.join()
     assert len(server.mails) == 1
-    assert sorted("sending" in reply for reply in replies) == [False, True], replies
+    assert len(replies) == 2
+    assert any("sending" in reply for reply in replies), replies
+    assert any("sent" in reply for reply in replies), replies
 
 
 def test__what_a_mail_costs(server: FakeAmazon) -> None:
