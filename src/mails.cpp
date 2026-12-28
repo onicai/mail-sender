@@ -567,8 +567,9 @@ std::optional<Status> known(const std::string &canister,
   const std::string state = found ? query.text(0) : "";
   if (state == "sent" || state == "rejected")
     return Status{state, query.text(1)};
-  if (const std::optional<Status> before = earlier(canister, outbox_id))
-    return before;
+  // One that was refused says nothing about a try that is still under way
+  const std::optional<Status> before = earlier(canister, outbox_id);
+  if (before && (!found || before->state == "sent")) return before;
   if (!found) return std::nullopt;
   const int64_t doubt_ns =
       static_cast<int64_t>(settings::get().doubt_minutes) * 60 * k_second_ns;
