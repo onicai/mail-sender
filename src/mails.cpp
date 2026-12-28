@@ -225,6 +225,9 @@ std::string tags(const std::string &canister, int64_t id) {
          canister + "\"}]}";
 }
 
+const char *const k_all_full =
+    "The limit for all mail servers together is reached for today.";
+
 // Why a mail can't go out now, or empty
 std::string why_later(const std::string &canister, const std::string &domain,
                       size_t recipients) {
@@ -244,7 +247,7 @@ std::string why_later(const std::string &canister, const std::string &domain,
     return "Your mail server reached its limit of " + std::to_string(limit) +
            " recipients in 24 hours.";
   if (customers::total_used() + recipients > customers::total_limit())
-    return "The limit for all mail servers together is reached for today.";
+    return k_all_full;
   if (database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
                        "state = 'later' AND created_ns > ?",
                        canister, now() - 3600 * k_second_ns) >= k_most_in_vain)
@@ -397,6 +400,11 @@ IC_Async relay_send_async() {
     const std::optional<Customer> customer = customers::find(canister);
     if (!gate::stopped().empty() || !customer || !customer->stopped.empty()) {
       reply(ic_api, later(id, "Sending is paused at the moment."));
+      co_return;
+    }
+    // Amazon can have named a lower quota. This mail is counted already.
+    if (customers::total_used() > customers::total_limit()) {
+      reply(ic_api, later(id, k_all_full));
       co_return;
     }
   }

@@ -20,14 +20,14 @@ def test__only_keys_cpp_touches_the_keys_table() -> None:
     touching = {
         path.name
         for path in SOURCES
-        if re.search(r"\b(FROM|INTO|UPDATE|JOIN|TABLE)\s+keys\b", code(path))
+        if re.search(r"\b(FROM|INTO|UPDATE|JOIN|TABLE)\s+keys\b", code(path), re.I)
     }
     assert touching == {"keys.cpp", "database.cpp"}  # which creates it
 
 
 def test__the_secret_is_selected_once_to_sign() -> None:
     text = code(ROOT / "src" / "keys.cpp")
-    assert len(re.findall(r"SELECT[^;]*\bsecret\b", text)) == 1
+    assert len(re.findall(r"SELECT[^;]*\bsecret\b", text, re.I)) == 1
     signing = text[text.index("std::optional<std::string> sign(") :]
     assert "SELECT id, secret" in signing
 

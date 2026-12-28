@@ -123,6 +123,11 @@ void test_parts() {
           names::cleaned("Address <Bob@b.example> is\n\x01 bad, a@b.c") ==
               "Address (address) is bad, (address)",
           names::cleaned("Address <Bob@b.example> is\n\x01 bad, a@b.c"));
+    for (const char *other :
+         {"no us\xc3\xa9r@b.example", "no bob@ex\xc3\xa4mple.example"})
+      check(test, names::cleaned(other) == "no (address)",
+            names::cleaned(other));
+    check(test, names::cleaned("caf\xc3\xa9 bar") == "caf bar", "no address");
     check(test, names::cleaned(std::string(1000, 'x')).size() == 300, "length");
   }
 }

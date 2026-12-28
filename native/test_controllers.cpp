@@ -43,6 +43,11 @@ void test_controllers(MockIC &) {
     // The quota there is not known
     expect(test, CALL(test, status, "()"), "waiting = \"Amazon was not asked");
 
+    std::string days = s;
+    const size_t number = days.find(" key_days = ") + 12;
+    days.replace(number, days.find(' ', number) - number, "36_501");
+    TRAPS("days that don't fit", set_settings, days, "36500");
+
     // Where the mail goes is made from the region
     for (const char *bad : {"", "evil.example/", "a b", "-x"}) {
       std::string wrong = s;

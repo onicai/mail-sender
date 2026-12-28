@@ -68,16 +68,17 @@ std::string cleaned(const std::string &text) {
   size_t at = 0;
   while (at < text.size()) {
     size_t end = at;
-    while (end < text.size() && text[end] > ' ' && text[end] < 0x7f)
+    while (end < text.size() && static_cast<unsigned char>(text[end]) > ' ' &&
+           text[end] != 0x7f)
       ++end;
-    if (end == at) { // a space, or not printable
-      if (!out.empty() && out.back() != ' ') out += ' ';
-      ++at;
-      continue;
-    }
+    // The whole word first: an address can have other letters than ASCII's
     const std::string word = text.substr(at, end - at);
-    out += word.find('@') == std::string::npos ? word : "(address)";
-    at = end;
+    const bool address = word.find('@') != std::string::npos;
+    for (const char c : (address ? "(address)" : word) + " ") {
+      if (c > ' ' && c < 0x7f) out += c;
+      else if (!out.empty() && out.back() != ' ') out += ' ';
+    }
+    at = end + 1;
   }
   while (!out.empty() && out.back() == ' ')
     out.pop_back();

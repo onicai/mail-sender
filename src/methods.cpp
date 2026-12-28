@@ -209,6 +209,8 @@ void set_settings() {
   if (other_region) {
     // What Amazon allows us is another number there: no mail before it is asked
     database::set_number("account.quota", 0);
+    database::set_number("account.asked_ns", 0);
+    database::set_text("account.review", "");
     gate::close("Amazon was not asked yet in " + s.region);
   }
   database::log("new settings");

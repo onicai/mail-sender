@@ -433,6 +433,22 @@ void test_limits() {
     expect(test, send(test, mail), "all mail servers together");
     set(test, "total_per_day=5000;");
     expect(test, send(test, mail), "variant { sent }");
+  }
+  {
+    const std::string test = "a lower quota, heard while the mail is under way";
+    amazon_is_silent();
+    send(test, numbered());
+    CALL(test, dev_clock, "(190_300)");
+    // The same answer stands for the account and for a send
+    amazon_says(200, R"({"SendingEnabled":true,"MessageId":"0100abc-1",)"
+                     R"("SendQuota":{"Max24HourSend":10}})");
+    const Mail mail = numbered();
+    expect(test, send(test, mail), "all mail servers together");
+    expect(test, last_request(), "/v2/email/account");
+    amazon_says(200, k_account);
+    CALL(test, test_key, "(\"" + KEY_ID + "\")");
+    sent_ok();
+    expect(test, send(test, mail), "variant { sent }");
     CALL(test, dev_clock, "(0)");
   }
 }

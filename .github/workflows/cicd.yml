@@ -47,8 +47,10 @@ jobs:
       - name: static checks
         run: make check-static
       - name: Python tests
+        if: ${{ !cancelled() }}
         run: make test-python
       - name: install didc
+        if: ${{ !cancelled() }}
         run: |
           curl -fsSL --retry 3 --retry-all-errors -o /tmp/didc.tar.xz "https://github.com/dfinity/candid/releases/download/didc-v${DIDC_VERSION}/didc-x86_64-unknown-linux-gnu.tar.xz"
           echo "${DIDC_SHA256}  /tmp/didc.tar.xz" | sha256sum -c -

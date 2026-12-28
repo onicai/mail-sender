@@ -10,6 +10,8 @@ namespace settings {
 namespace {
 
 const uint64_t k_most = 1'000'000;
+// In nanoseconds, a hundred years still fit into 64 bits
+const uint64_t k_most_days = 36'500;
 
 bool all_of(const std::string &text, const char *extra) {
   return std::all_of(text.begin(), text.end(), [&](char c) {
@@ -65,6 +67,8 @@ std::string set(Settings s) {
   for (const auto &[key, value] : numbers(s)) {
     if (*value > k_most) return std::string(key) + " is more than 1000000";
   }
+  if (s.first_days > k_most_days || s.key_days > k_most_days)
+    return "first_days or key_days is more than 36500";
   if (s.total_percent > 100) return "total_percent is more than 100";
   if (s.doubt_minutes < 10 || s.doubt_minutes > 1440)
     return "doubt_minutes is not from 10 to 1440";

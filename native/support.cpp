@@ -81,6 +81,7 @@ std::string call(const std::string &test, Method fn, const std::string &method,
   std::string reply;
   g_mock_ic->run_test(test, fn, encoded(test, method, args), "", false, caller,
                       &reply);
+  check(test, !reply.empty(), "no reply of " + method);
   return decoded(test, method, reply);
 }
 

@@ -59,7 +59,10 @@ void test_keys(MockIC &mock_ic) {
     std::string there = here;
     there.replace(there.find("us-east-2"), 9, "eu-west-1");
     CALL(test, set_settings, there);
-    expect(test, CALL(test, status, "()"), "limit_today = 5_000");
+    const std::string now = CALL(test, status, "()");
+    expect(test, now, "limit_today = 5_000");
+    expect(test, now, "sandbox = null");
+    expect(test, now, "review = \"\"");
     CALL(test, set_settings, here);
     expect(test, CALL(test, test_key, "(\"" + KEY_ID + "\")"), "is in use");
   }
