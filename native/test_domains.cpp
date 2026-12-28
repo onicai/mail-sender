@@ -686,6 +686,23 @@ void test_the_manager(MockIC &mock_ic) {
   set("no manager", "manager", "");
 }
 
+void test_a_slow_look(MockIC &mock_ic) {
+  const std::string test = "a look that took too long comes again in an hour";
+  later(test, 61);
+  ask(test, FIRST, "slow.example");
+  mock_ic.set_auto_drain(false);
+  mock_ic.start_call(test, dev_work, native::encoded(test, "dev_work", "()"),
+                     native::CONTROLLER);
+  later(test, 16 * 60);
+  CALL(test, dev_work, "()"); // a new round
+  mock_ic.drain();
+  mock_ic.set_auto_drain(true);
+  g_world.asked.clear();
+  later(test, 3601);
+  CALL(test, dev_work, "()");
+  check(test, g_world.times("slow.example") > 0, "it was not looked at");
+}
+
 void test_hostile_answers() {
   {
     const std::string test = "a DNS answer that is cut or broken";
@@ -759,5 +776,6 @@ void test_domains(MockIC &mock_ic) {
   test_too_many();
   test_withdrawn();
   test_the_manager(mock_ic);
+  test_a_slow_look(mock_ic);
   outcall::set_answerer(nullptr);
 }

@@ -219,6 +219,13 @@ std::string setup() {
   return s.region + " " + s.account + " " + s.configuration_set;
 }
 
+// After a look that gave up: in an hour, or as early as somebody wanted
+void look_sooner(const std::string &name, const std::string &canister) {
+  database::run("UPDATE domains SET next_ns = min(next_ns, ?) WHERE name = ? "
+                "AND canister = ?",
+                now() + k_again_ns, name, canister);
+}
+
 // `round` is when the round began: a later one can be running by the end
 IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   const std::string before = setup();
@@ -228,7 +235,11 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
       now() + k_day_ns, name, canister);
   const customers::Admitted admitted = co_await customers::admit(canister);
   std::optional<Domain> d = find(name, canister);
-  if (!d || g_running_since != round) co_return;
+  if (!d) co_return;
+  if (g_running_since != round) {
+    look_sooner(name, canister);
+    co_return;
+  }
   if (admitted == customers::Admitted::No) {
     d->state = "refused";
     d->problem = "This mail server is not one of those that may send this way.";
@@ -289,7 +300,10 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   }
 
   // What it read can be old by now
-  if (g_running_since != round) co_return;
+  if (g_running_since != round) {
+    look_sooner(name, canister);
+    co_return;
+  }
   if (ours) {
     d->proved_ns = now();
     // At once: only one mail server gets the domain's mail
@@ -437,10 +451,11 @@ std::string want(const std::string &name, const std::string &canister) {
   if (!find(name, canister)) {
     if (database::number("SELECT COUNT(*) FROM domains WHERE canister = ?",
                          canister) >= k_most_domains &&
-        // Never one that worked, and has only a problem now
+        // Never one that worked, and has only a problem now. One whose website
+        // names the server goes last: it can be ready soon.
         database::run("DELETE FROM domains WHERE canister = ?1 AND name = "
                       "(SELECT name FROM domains WHERE canister = ?1 AND "
-                      "worked = 0 ORDER BY alive_ns LIMIT 1)",
+                      "worked = 0 ORDER BY proved_ns <> 0, alive_ns LIMIT 1)",
                       canister) == 0)
       return "This mail server sends for too many domains already.";
     database::run("INSERT INTO domains(name, canister, state) "
