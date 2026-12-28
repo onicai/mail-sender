@@ -51,17 +51,28 @@ int g_questions = 0;
 const int k_most_questions = 50;
 
 // Answers can come in another order than the questions: when the question of
-// each one's last answer was asked. Empty when no question is open.
-std::map<std::string, int64_t> g_answered;
+// the last answer was asked. Only for those with an open question.
+struct Open {
+  int questions = 0;
+  int64_t answered_ns = 0;
+};
+std::map<std::string, Open> g_open;
 
 class Asked {
 public:
-  Asked() { ++g_questions; }
+  explicit Asked(std::string canister) : m_canister(std::move(canister)) {
+    ++g_questions;
+    ++g_open[m_canister].questions;
+  }
   ~Asked() {
-    if (--g_questions == 0) g_answered.clear();
+    --g_questions;
+    if (--g_open[m_canister].questions == 0) g_open.erase(m_canister);
   }
   Asked(const Asked &) = delete;
   Asked &operator=(const Asked &) = delete;
+
+private:
+  std::string m_canister;
 };
 
 Admitted without_manager(const std::optional<Customer> &c) {
@@ -115,7 +126,7 @@ IC_Task<Admitted> admit(std::string canister) {
   // So that nobody can fill the memory with mails that wait, or the queue to
   // the manager
   if (g_questions >= k_most_questions) co_return without_manager(c);
-  const Asked counted;
+  const Asked counted(canister);
   const int64_t asked_ns = database::now();
   const std::optional<bool> known = co_await manager_knows(manager, canister);
   c = find(canister); // a controller or a second call can have changed it
@@ -127,7 +138,7 @@ IC_Task<Admitted> admit(std::string canister) {
     g_silent_until = now + k_silence_ns;
     co_return without_manager(c);
   }
-  int64_t &answered = g_answered[canister];
+  int64_t &answered = g_open[canister].answered_ns;
   // The answer to a later question holds
   if (asked_ns < answered)
     co_return c && !dropped(*c) ? Admitted::Yes : Admitted::No;

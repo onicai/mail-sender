@@ -10,6 +10,7 @@
 
 #include "api.h"
 #include "dns.h"
+#include "domains.h"
 #include "outcall.h"
 #include "ses.h"
 #include "settings.h"
@@ -85,7 +86,8 @@ struct World {
   bool paused = false;       // Amazon takes no mail
   bool cannot_look = false;  // Amazon's own trouble with the DNS
   std::set<std::string> identities, tenants, verified, paused_tenants;
-  std::string moves; // to this account, while it is asked about a customer
+  bool was_ready = false; // FIRST could send while Amazon was asked
+  std::string moves;      // to this account, while it is asked about a customer
   std::set<std::pair<std::string, std::string>> uses; // tenant and domain
   std::vector<std::string> asked; // "POST /v2/... {...}", and the urls
 
@@ -187,6 +189,7 @@ IC_HttpOutcallResponse amazon(const std::string &method,
       g_world.identities.erase(name);
     }
     if (method != "GET") return says(200, bytes("{}"));
+    g_world.was_ready = g_world.was_ready || domains::ready(NAME, FIRST);
     const bool ok = g_world.verified.contains(name) && !g_world.cannot_look;
     return says(200,
                 bytes(std::string(R"({"VerifiedForSendingStatus":)") +
@@ -387,6 +390,23 @@ void test_the_way_to_ready() {
   }
 }
 
+void test_the_advised_records() {
+  const std::string test = "another one's name is not Amazon's";
+  const auto found = [&](const std::string &spf) {
+    g_world.records[{"bounces." + NAME, dns::k_txt}] = {spf};
+    const std::string reply = look(test);
+    int many = 0;
+    for (size_t at = 0;
+         (at = reply.find("found = true", at)) != std::string::npos; ++at)
+      ++many;
+    return many;
+  };
+  const int before = found("v=spf1 include:amazonses.com.other.example ~all");
+  check(test, before == 3, "not the three alone");
+  check(test, found("v=spf1 -include:amazonses.com ~all") == 3, "a no counts");
+  check(test, found("v=spf1 include:amazonses.com ~all") == 4, "not found");
+}
+
 void test_another_account() {
   const std::string test = "in another account the records count anew";
   set(test, "account", "210987654321");
@@ -421,6 +441,14 @@ void test_somebody_elses() {
     expect(test, send(test, SECOND), "not ready");
   }
   {
+    const std::string test = "the look of another one finds a third one";
+    g_world.files[NAME] = STRANGER;
+    is(test, look(test, SECOND), "website");
+    expect(test, send(test, FIRST), "not ready");
+    g_world.files[NAME] = FIRST;
+    is(test, look(test, FIRST), "ready");
+  }
+  {
     const std::string test = "the old mail server does not come back by itself";
     g_world.files[NAME] = SECOND;
     g_world.verified.clear();
@@ -444,7 +472,9 @@ void test_daily_look() {
   {
     const std::string test = "the file names another server: stop at once";
     g_world.files[NAME] = STRANGER;
+    g_world.was_ready = false;
     next_day(test);
+    check(test, !g_world.was_ready, "only at the end of the look");
     expect(test, send(test), "not ready");
     g_world.files[NAME] = FIRST;
     is(test, look(test), "ready");
@@ -462,15 +492,18 @@ void test_daily_look() {
     is(test, look(test), "ready");
   }
   {
-    const std::string test = "records that are gone: stop after three days";
-    const auto kept = std::exchange(g_world.records, {});
-    next_day(test);
-    expect(test, send(test), "variant { sent }");
-    next_day(test);
-    next_day(test);
-    expect(test, send(test), "not ready");
-    g_world.records = kept;
-    is(test, look(test), "ready");
+    const std::string test = "a record that is gone: stop after three days";
+    const auto kept = g_world.records;
+    for (const std::string token : {"tokenone", "tokentwo", "tokenthree"}) {
+      g_world.records.erase({token + "._domainkey." + NAME, dns::k_cname});
+      next_day(test);
+      expect(test, send(test), "variant { sent }");
+      next_day(test);
+      next_day(test);
+      expect(test, send(test), "not ready");
+      g_world.records = kept;
+      is(test, look(test), "ready");
+    }
   }
   {
     const std::string test = "Amazon gave up on the records: stop at once";
@@ -758,6 +791,16 @@ void test_the_manager(MockIC &mock_ic) {
     set(test, "manager", MANAGER);
   }
   {
+    const std::string test = "a manager that is too slow for the mail";
+    mock_ic.set_auto_drain(false);
+    const auto call = start(test, 82'150);
+    later(test, 25);
+    manager_says(mock_ic, who, false);
+    mock_ic.drain();
+    expect(test, heard(test, call), "took too long");
+    mock_ic.set_auto_drain(true);
+  }
+  {
     const std::string test = "answers in another order than the questions";
     const auto two = [&](int number, bool first_ended) {
       mock_ic.set_auto_drain(false);
@@ -921,6 +964,7 @@ void test_domains(MockIC &mock_ic) {
     CALL(test, dev_work, "()");
   g_world.asked.clear();
   test_the_way_to_ready();
+  test_the_advised_records();
   test_another_account();
   test_somebody_elses();
   test_daily_look();
