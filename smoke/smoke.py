@@ -370,7 +370,7 @@ def run(setup: Setup, mock: Mock, wasms: Path, check: bool) -> int:
         else:
             for_a_person(setup, mock)
     except KeyboardInterrupt:
-        pass
+        return 1 if check else 0  # a person ends it this way
     finally:
         setup.stop()
     return 0

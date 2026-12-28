@@ -222,9 +222,10 @@ def test__requests_that_make_no_sense(mock: Mock) -> None:
     sqs = client(mock, "sqs")
     url = "https://sqs.us-east-2.amazonaws.com/123456789012/mail-sender-reports"
     mock.queue.put("one")
-    entry = {"Id": "0", "ReceiptHandle": ""}
-    got = sqs.delete_message_batch(QueueUrl=url, Entries=[entry])
-    assert [one["Id"] for one in got["Failed"]] == ["0"]
+    for receipt in ("", "receipt-invented"):
+        entry = {"Id": "0", "ReceiptHandle": receipt}
+        got = sqs.delete_message_batch(QueueUrl=url, Entries=[entry])
+        assert [one["Id"] for one in got["Failed"]] == ["0"]
     assert len(mock.queue.messages) == 1
     shape = sqs.meta.service_model.operation_model("ReceiveMessage").input_shape
     asked = {"QueueUrl": url, "MaxNumberOfMessages": 1.5}
@@ -297,13 +298,14 @@ def test__dns_and_websites(mock: Mock) -> None:
 
     def asked(name: str, kind: int) -> bytes:
         labels = b"".join(bytes([len(x)]) + x.encode() for x in name.split("."))
-        query = b"\0\0\1\0\0\1\0\0\0\0\0\0" + labels + bytes([0, 0, kind, 0, 1])
+        query = b"\x12\x34\1\0\0\1\0\0\0\0\0\0" + labels + bytes([0, 0, kind, 0, 1])
         text = base64.urlsafe_b64encode(query).decode().rstrip("=")
         return get(mock, f"/dns.quad9.net/dns-query?dns={text}")
 
     assert b"\4dkim\x09amazonses\3com\0" in asked(f"{token}._domainkey.{DOMAIN}", 5)
     assert b"v=spf1 " in asked(f"bounces.{DOMAIN}", 16)
     assert asked("no.example", 5)[3] == 0x83  # no such name
+    assert asked("no.example", 5)[:2] == b"\x12\x34"
     mock.change(sites={"*": CUSTOMER, "gone.example": 404})
     path = "/.well-known/ic-smtp-canister-id"
     assert get(mock, f"/{DOMAIN}{path}").decode() == CUSTOMER + "\n"

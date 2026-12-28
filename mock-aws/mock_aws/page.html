@@ -109,7 +109,18 @@
     );
   }
 
-  const loop = () => refresh().catch(() => show("error", "The mock does not run.")).finally(() => setTimeout(loop, 2000));
+  let gone = false;
+  async function loop() {
+    try {
+      await refresh();
+      if (gone) show("error");
+      gone = false;
+    } catch {
+      show("error", "The mock does not run.");
+      gone = true;
+    }
+    setTimeout(loop, 2000);
+  }
   loop();
 </script>
 </html>

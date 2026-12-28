@@ -24,25 +24,27 @@ def _value(kind: str, value: str) -> bytes:
     return _name(value)
 
 
-def question(query: str) -> Tuple[str, str, bytes]:
-    """The name and the type asked for in ?dns=, and the question itself"""
+def question(query: str) -> Tuple[int, str, str, bytes]:
+    """The number of the query in ?dns=, the name and the type that it asks for, and
+    the question itself"""
     message = base64.urlsafe_b64decode(query + "=" * (-len(query) % 4))
     labels, at = [], 12
     while message[at]:
         labels.append(message[at + 1 : at + 1 + message[at]].decode("ascii"))
         at += 1 + message[at]
-    number = int.from_bytes(message[at + 1 : at + 3], "big")
-    kind = next((name for name, one in TYPES.items() if one == number), "")
-    return ".".join(labels).lower(), kind, message[12 : at + 5]
+    code = int.from_bytes(message[at + 1 : at + 3], "big")
+    kind = next((name for name, one in TYPES.items() if one == code), "")
+    number = int.from_bytes(message[:2], "big")
+    return number, ".".join(labels).lower(), kind, message[12 : at + 5]
 
 
 def answer(query: str, zone: Zone) -> bytes:
     """What a resolver replies: the records, or that there is no such name"""
-    name, kind, asked = question(query)
+    number, name, kind, asked = question(query)
     values = zone.get((name, kind), [])
     exists = any(one == name for one, _ in zone)
     flags = 0x8180 if exists else 0x8183
-    out = struct.pack("!6H", 0, flags, 1, len(values), 0, 0) + asked
+    out = struct.pack("!6H", number, flags, 1, len(values), 0, 0) + asked
     for value in values:
         data = _value(kind, value)
         # 0xC00C points back to the question's name

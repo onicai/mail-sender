@@ -7,7 +7,7 @@ import hashlib
 import itertools
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 from .model import Call, Refusal
 
@@ -31,6 +31,7 @@ class Queue:
         self.path = f"/{account}/{name}"
         self.hidden_seconds = hidden_seconds
         self.messages: List[Message] = []
+        self.receipts: Set[str] = set()  # all that were ever given out
 
     def put(self, body: str, delay: float = 0) -> None:
         self.messages.append(Message(body, time.time() + delay))
@@ -57,6 +58,7 @@ class Queue:
                 "VisibilityTimeout", self.hidden_seconds
             )
             message.receipt = f"receipt-{next(NUMBERS)}"
+            self.receipts.add(message.receipt)
             out.append(
                 {
                     "MessageId": message.id,
@@ -75,7 +77,7 @@ class Queue:
             raise Refusal(400, "TooManyEntriesInBatchRequest", "")
         if len(set(ids)) != len(ids):
             raise Refusal(400, "BatchEntryIdsNotDistinct", "")
-        good = [one for one in entries if one["ReceiptHandle"].startswith("receipt-")]
+        good = [one for one in entries if one["ReceiptHandle"] in self.receipts]
         receipts = {one["ReceiptHandle"] for one in good}
         self.messages = [m for m in self.messages if m.receipt not in receipts]
         return {
