@@ -5,7 +5,6 @@
 
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace json {
@@ -19,8 +18,11 @@ struct Value {
   bool yes{false};
   double number{0};
   std::string text;
-  std::vector<Value> items;                           // List
-  std::vector<std::pair<std::string, Value>> members; // Object
+  std::vector<Value> items; // List
+  // Object: the names and, at the same places, their values. A vector of pairs
+  // would need the whole type before it is there.
+  std::vector<std::string> names;
+  std::vector<Value> values;
 
   // The member of this name, or a null value, also when this is no object
   const Value &operator[](const std::string &name) const;

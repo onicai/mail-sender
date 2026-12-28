@@ -162,10 +162,10 @@ private:
     if (take('}')) return true;
     while (true) {
       space();
-      auto &member = out.members.emplace_back();
-      if (!string(member.first)) return false;
+      if (!string(out.names.emplace_back())) return false;
       space();
-      if (!take(':') || !read(member.second, depth + 1)) return false;
+      if (!take(':') || !read(out.values.emplace_back(), depth + 1))
+        return false;
       space();
       if (take('}')) return true;
       if (!take(',')) return false;
@@ -236,8 +236,8 @@ std::string quote(const std::string &text) {
 
 const Value &Value::operator[](const std::string &name) const {
   static const Value null;
-  for (const auto &[key, value] : members) {
-    if (key == name) return value;
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (names[i] == name) return values[i];
   }
   return null;
 }

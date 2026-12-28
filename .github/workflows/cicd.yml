@@ -57,22 +57,29 @@ jobs:
       - name: native tests
         if: ${{ !cancelled() }}
         run: make test-native
+      # The steps after a failed test still run: one run shows all that is wrong
       - name: build the wasms
+        id: wasms
         if: ${{ !cancelled() }}
         run: make build-all
       - name: the wasm exports
+        if: ${{ !cancelled() && steps.wasms.outcome == 'success' }}
         run: |
           make test-wasm-exports
           echo "mail-sender.wasm: $(stat -c %s build/mail-sender.wasm) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ !cancelled() && steps.wasms.outcome == 'success' }}
         with:
           node-version: "22"
       - name: start a local replica
+        id: replica
+        if: ${{ !cancelled() && steps.wasms.outcome == 'success' }}
         run: |
           npm install -g @icp-sdk/icp-cli@${ICP_CLI_VERSION}
           icp identity new mail-sender-test --storage plaintext >/dev/null
           icp network start -d
       - name: replica tests
+        if: ${{ !cancelled() && steps.replica.outcome == 'success' }}
         run: make test-canister
 
   # The wasm to install, from main only: it builds the whole toolchain image
