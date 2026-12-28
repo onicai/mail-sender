@@ -12,6 +12,7 @@
 #include "ic_async.h"
 #include "json.h"
 #include "keys.h"
+#include "keys.h"
 #include "names.h"
 #include "settings.h"
 
@@ -228,6 +229,11 @@ std::string tags(const std::string &canister, int64_t id) {
 const char *const k_all_full =
     "The limit for all mail servers together is reached for today.";
 
+std::string limit_reached(uint64_t limit) {
+  return "Your mail server reached its limit of " + std::to_string(limit) +
+         " recipients in 24 hours.";
+}
+
 // Why a mail can't go out now, or empty
 std::string why_later(const std::string &canister, const std::string &domain,
                       size_t recipients) {
@@ -244,8 +250,7 @@ std::string why_later(const std::string &canister, const std::string &domain,
            "is missing.";
   const uint64_t limit = customers::limit(*customer);
   if (customers::used(canister) + recipients > limit)
-    return "Your mail server reached its limit of " + std::to_string(limit) +
-           " recipients in 24 hours.";
+    return limit_reached(limit);
   if (customers::total_used() + recipients > customers::total_limit())
     return k_all_full;
   if (database::number("SELECT COUNT(*) FROM mails WHERE canister = ? AND "
@@ -402,7 +407,13 @@ IC_Async relay_send_async() {
       reply(ic_api, later(id, "Sending is paused at the moment."));
       co_return;
     }
-    // Amazon can have named a lower quota. This mail is counted already.
+    // A controller or Amazon can have set a lower limit. This mail is counted
+    // already.
+    const uint64_t limit = customers::limit(*customer);
+    if (customers::used(canister) > limit) {
+      reply(ic_api, later(id, limit_reached(limit)));
+      co_return;
+    }
     if (customers::total_used() > customers::total_limit()) {
       reply(ic_api, later(id, k_all_full));
       co_return;
@@ -417,6 +428,8 @@ IC_Async relay_send_async() {
   request.body = std::move(body) + tags(canister, id);
   // An error can name every recipient
   request.max_response_bytes = 32'768;
+  const std::string signer = keys::in_use();
+  const std::optional<int64_t> serial = keys::serial(signer);
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
@@ -431,7 +444,9 @@ IC_Async relay_send_async() {
     end(id, "rejected", verdict.reason);
     break;
   case Verdict::Kind::CloseGate:
-    gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
+    // What Amazon says about a key that is gone or replaced stops nobody
+    if (keys::used(signer) && keys::serial(signer) == serial)
+      gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
     [[fallthrough]];
   case Verdict::Kind::Later:
     reply(ic_api, answer.kind == aws::Answer::Kind::NotMade

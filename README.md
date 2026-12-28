@@ -11,9 +11,9 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 
 ## What it promises, and what it can't
 
-- **Our code sends a mail once.** After a timeout or an error at Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered.
+- **Our code sends a mail once.** After a timeout or an unclear answer of Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered. When Amazon clearly refuses a mail for now, such as when it is too busy, the mail server hears "later" and may ask again.
 - **A mail can still go twice, rarely.** When a connection fails, the network's own code repeats the request.
-- **One node sees each request and gives the answer.** It could read the mail and lie about the answer. It never sees the key, only a signature that is good for this request and a few minutes.
+- **One node sees each request and gives the answer.** It could read the mail and lie about the answer, also so that a mail goes twice. It never sees the key, only a signature that is good for this request and a few minutes.
 - **The key to Amazon is in the canister's memory.** No method gives it back, and it is in no log or error text. On its way in, the network's entry server and the nodes of the subnet can read it. The canister's controllers could reach it with other code or a snapshot, and so could whoever breaks into a node of the subnet.
 
 ## The code

@@ -1,5 +1,6 @@
 // relaySend: each answer that Amazon can give, the limits and the stops
 
+#include <functional>
 #include <vector>
 
 #include "api.h"
@@ -288,6 +289,49 @@ void test_answer_about_an_old_key(MockIC &mock_ic) {
   CALL(test, dev_clock, "(0)");
 }
 
+void test_changes_under_way(MockIC &mock_ic) {
+  const auto during = [&](const std::string &test, const Mail &mail,
+                          const std::function<void()> &change) {
+    const std::string args = encoded(test, "relaySend", mail.args());
+    mock_ic.set_auto_drain(false);
+    const auto call = mock_ic.start_call(test, relaySend, args, CUSTOMER);
+    change();
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    return decoded(test, "relaySend", mock_ic.reply_hex(call));
+  };
+  const auto per_day = [](const std::string &test, const std::string &n) {
+    CALL(test, set_customer,
+         "(" + k_who + ", record { trusted = true; per_day = " + n + " })");
+  };
+  {
+    const std::string test = "a refusal of a key that is gone stops nobody";
+    amazon_says(403, "{}", "UnrecognizedClientException");
+    expect(test,
+           during(test, numbered(),
+                  [&] { CALL(test, remove_key, "(\"" + KEY_ID + "\")"); }),
+           "later");
+    expect(test, CALL(test, status, "()"), "waiting = \"\"");
+    amazon_says(200, k_account);
+    CALL(test, set_key,
+         "(record { access_key_id = \"" + KEY_ID +
+             "\"; secret_access_key = \"" + SECRET + "\" })");
+  }
+  {
+    const std::string test = "a lower limit holds for a mail that waits";
+    sent_ok();
+    send(test, numbered());
+    amazon_is_silent();
+    send(test, numbered());
+    CALL(test, dev_clock, "(61)");
+    amazon_says(200, k_account);
+    expect(test, during(test, numbered(), [&] { per_day(test, "1"); }),
+           "limit of 1 recipients");
+    per_day(test, "100_000");
+    CALL(test, dev_clock, "(0)");
+  }
+}
+
 void test_overlap(MockIC &mock_ic) {
   const std::string test = "a second call while the first is open";
   sent_ok();
@@ -493,6 +537,7 @@ void test_mails(MockIC &mock_ic) {
   test_doubt();
   test_slow_question(mock_ic);
   test_answer_about_an_old_key(mock_ic);
+  test_changes_under_way(mock_ic);
   test_overlap(mock_ic);
   test_stops();
   test_limits();
