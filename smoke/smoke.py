@@ -95,7 +95,9 @@ class Setup:
                 )
             shutil.rmtree(self.folder)
         elif self.folder.exists() and any(self.folder.iterdir()):
-            raise RuntimeError(f"{self.folder} has other files. Name an empty folder")
+            raise RuntimeError(
+                f"{self.folder} has other files. Name an empty folder, or delete it"
+            )
         self.folder.mkdir(parents=True, exist_ok=True)
         project.write_text(PROJECT, encoding="utf-8")
         for name in WASMS:
