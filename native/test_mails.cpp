@@ -80,8 +80,8 @@ void test_refused_at_once() {
   };
   refused("needs an update").domain = "null";
   refused("number of the mail").id = "a/b";
-  refused("sender's address").domain = "opt \"Mail.example\"";
-  refused("sender's address").from = "a@b.example";
+  refused("s address is not valid").domain = "opt \"Mail.example\"";
+  refused("s address is not valid").from = "a@b.example";
   refused("no recipient").to = "";
   refused("more than 50").to = recipients(51);
   Mail &second = refused("recipient 2 is not valid");

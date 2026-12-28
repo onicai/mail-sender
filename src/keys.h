@@ -28,9 +28,9 @@ std::vector<Info> list();
 std::string add(const std::string &id, const std::string &secret);
 
 bool known(const std::string &id);
-// When it was handed in: another time is another secret, also with the same id.
-// Empty when it is not here.
-std::optional<int64_t> added(const std::string &id);
+// Another number is another secret, also with the same id. Empty when it is not
+// here.
+std::optional<int64_t> serial(const std::string &id);
 bool used(const std::string &id);
 std::string in_use();            // the id of the one that signs, or empty
 void use(const std::string &id); // from now on, instead of the other one

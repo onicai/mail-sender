@@ -82,7 +82,9 @@ jobs:
           icp network start -d
       - name: replica tests
         if: ${{ !cancelled() && steps.replica.outcome == 'success' }}
-        run: make test-canister
+        run: |
+          make test-canister
+          cat "$GITHUB_STEP_SUMMARY" # what a mail costs, also in the log
 
   # The wasm to install, from main only: it builds the whole toolchain image
   reproducible-build:

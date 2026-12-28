@@ -65,6 +65,7 @@ IC_Task<std::string> ask(std::string key_id) {
   request.max_response_bytes = 32'768;
   const std::string region = settings::get().region;
   const std::string signer = key_id.empty() ? keys::in_use() : key_id;
+  const std::optional<int64_t> serial = keys::serial(signer);
   const aws::Answer answer = co_await aws::call(std::move(request));
   // About the wrong region, as the settings changed meanwhile
   if (settings::get().region != region) co_return k_no_answer;
@@ -72,8 +73,10 @@ IC_Task<std::string> ask(std::string key_id) {
   if (answer.kind == aws::Answer::Kind::NotMade)
     co_return "there is no key, or too few cycles for a call";
   if (answer.kind == aws::Answer::Kind::Unclear) co_return k_no_answer;
-  // Another key signs by now, and it can be another account's
-  if (key_id.empty() && !keys::used(signer)) co_return k_no_answer;
+  // About a key that is gone, or that another one replaced: it can be another
+  // account's
+  if (keys::serial(signer) != serial || (key_id.empty() && !keys::used(signer)))
+    co_return k_no_answer;
   if (answer.status != 200)
     co_return "Amazon refuses our key: HTTP " + std::to_string(answer.status) +
         " " + answer.error;

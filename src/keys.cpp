@@ -38,8 +38,11 @@ std::string add(const std::string &id, const std::string &secret) {
     return "this key is here already: try it with test_key, or remove it first";
   if (database::number("SELECT COUNT(*) FROM keys") >= k_most_keys)
     return "there are two keys already: remove one first";
-  database::run("INSERT INTO keys(id, secret, added_ns) VALUES(?, ?, ?)", id,
-                secret, database::now());
+  const int64_t serial = database::get_number("keys.serial") + 1;
+  database::set_number("keys.serial", serial);
+  database::run(
+      "INSERT INTO keys(id, secret, added_ns, serial) VALUES(?, ?, ?, ?)", id,
+      secret, database::now(), serial);
   return "";
 }
 
@@ -47,8 +50,8 @@ bool known(const std::string &id) {
   return database::number("SELECT COUNT(*) FROM keys WHERE id = ?", id) != 0;
 }
 
-std::optional<int64_t> added(const std::string &id) {
-  database::Query query("SELECT added_ns FROM keys WHERE id = ?", id);
+std::optional<int64_t> serial(const std::string &id) {
+  database::Query query("SELECT serial FROM keys WHERE id = ?", id);
   if (!query.next()) return std::nullopt;
   return query.integer(0);
 }

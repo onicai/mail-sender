@@ -22,6 +22,7 @@ CREATE TABLE keys(
   id TEXT PRIMARY KEY,
   secret TEXT NOT NULL,
   added_ns INTEGER NOT NULL,
+  serial INTEGER NOT NULL, -- never given twice
   used INTEGER NOT NULL DEFAULT 0 -- 1 for the one that signs
 ) WITHOUT ROWID;
 

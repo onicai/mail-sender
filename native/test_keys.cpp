@@ -111,16 +111,24 @@ void test_keys(MockIC &mock_ic) {
     mock_ic.set_auto_drain(false);
     const auto old = start(set_key, "set_key", key(id, std::string(40, 'x')));
     start(remove_key, "remove_key", "(\"" + id + "\")");
-    // The mock's clock can stand still between two calls
-    CALL(test, dev_clock, "(1)");
     const auto next = start(set_key, "set_key", key(id, std::string(40, 'y')));
     mock_ic.drain();
     mock_ic.set_auto_drain(true);
     expect(test, decoded(test, "set_key", mock_ic.reply_hex(old)), "gone");
     expect(test, decoded(test, "set_key", mock_ic.reply_hex(next)), "in use");
-    CALL(test, dev_clock, "(0)");
     CALL(test, test_key, "(\"" + KEY_ID + "\")");
     CALL(test, remove_key, "(\"" + id + "\")");
+
+    amazon_says(200, R"({"SendingEnabled":true,)"
+                     R"("SendQuota":{"Max24HourSend":10}})");
+    mock_ic.set_auto_drain(false);
+    const auto gone = start(set_key, "set_key", key(id, std::string(40, 'x')));
+    start(remove_key, "remove_key", "(\"" + id + "\")");
+    mock_ic.drain();
+    mock_ic.set_auto_drain(true);
+    expect(test, decoded(test, "set_key", mock_ic.reply_hex(gone)), "gone");
+    expect(test, CALL(test, status, "()"), "limit_today = 800");
+    amazon_says(200, k_account);
   }
   {
     const std::string test = "two keys at most, and the new one takes over";
