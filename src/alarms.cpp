@@ -24,6 +24,7 @@ namespace alarms {
 namespace {
 const int64_t k_hour_ns = 3600 * k_second_ns;
 const int64_t k_patience_ns = 10 * 60 * k_second_ns;
+const int64_t k_wait_ns = 7 * k_day_ns;
 const int64_t k_keep_ns = 90 * k_day_ns;
 } // namespace
 
@@ -45,10 +46,10 @@ IC_Async send() {
   int64_t id = 0;
   std::string text;
   {
-    // One that waited for a day is in the log only
+    // One that waited for a week is in the log only
     Query query("SELECT id, what FROM alarms WHERE sent = 0 AND at_ns > ? "
                 "AND next_ns <= ? ORDER BY id LIMIT 1",
-                now() - k_day_ns, now());
+                now() - k_wait_ns, now());
     if (!query.next()) co_return;
     id = query.integer(0);
     text = query.text(1);
