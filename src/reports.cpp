@@ -107,6 +107,11 @@ int64_t moment(const std::string &text) {
 void tell(const Mail &mail, const std::string &kind,
           const std::vector<std::string> &recipients, const std::string &reason,
           int64_t at_ns) {
+  // One that waits to say the opposite is wrong by now
+  if (kind == "sent")
+    database::run("DELETE FROM reports WHERE canister = ? AND outbox_id = ? "
+                  "AND kind = 'rejected'",
+                  mail.canister, mail.outbox_id);
   std::string joined;
   for (const std::string &recipient : recipients)
     joined += recipient + "\n";
@@ -126,16 +131,16 @@ void went_twice(int64_t id) {
                              std::to_string(twice()) + ".");
 }
 
-// Whether a try of the mail left, other than `id`
-bool tries_left(const std::string &canister, const std::string &outbox_id,
-                int64_t id) {
+// Whether a try of the mail other than `id` is in this state
+bool other_try(const char *state, const std::string &canister,
+               const std::string &outbox_id, int64_t id) {
   // A try in vain has the mail's number, a slash and its own id. The character
   // after the slash is 0.
   return database::number(
-             "SELECT COUNT(*) FROM mails WHERE state = 'sent' AND canister = ?1 "
+             "SELECT COUNT(*) FROM mails WHERE state = ?4 AND canister = ?1 "
              "AND id <> ?3 AND (outbox_id = ?2 OR (outbox_id > ?2 || '/' AND "
              "outbox_id < ?2 || '0'))",
-             canister, outbox_id, id) != 0;
+             canister, outbox_id, id, state) != 0;
 }
 
 std::string incident(const Mail &mail, const std::string &kind,
@@ -212,9 +217,9 @@ void judge(const std::string &canister) {
                               std::to_string(complained) + " complaints for " +
                               std::to_string(sent) + " recipients in 7 days";
   database::log(canister + " is stopped: " + numbers);
-  alarms::raise("paused " + canister,
-                "Mail server " + canister + " is paused: " + numbers +
-                    ". Look into it, then use allow_sending.");
+  alarms::paused(*customer, "Mail server " + canister +
+                                " is paused: " + numbers +
+                                ". Look into it, then use allow_sending.");
 }
 
 std::vector<std::string> addresses(const json::Value &list) {
@@ -280,9 +285,25 @@ void rejected(const Mail &mail, const json::Value &reject) {
       "UPDATE mails SET state = 'rejected', reason = ?, ended_ns = ?, "
       "reported_ns = ? WHERE id = ?",
       reason, now(), now(), mail.id);
-  // Another try got out: to the mail server, the mail is sent
-  if (tries_left(mail.canister, mail.outbox_id, mail.id)) return;
+  // Another try got out: to the mail server, the mail is sent. Or it still can:
+  // its call hears how it ends.
+  if (other_try("sent", mail.canister, mail.outbox_id, mail.id) ||
+      other_try("open", mail.canister, mail.outbox_id, mail.id))
+    return;
   tell(mail, "rejected", {}, reason, now());
+}
+
+// Something with the queue fails, since the time under `key`: into the log, and
+// an alarm after an hour
+void failing(const std::string &key, const std::string &what) {
+  const int64_t since = get_number(key);
+  if (since == 0) {
+    set_number(key, now());
+    database::log(what + ": " + queue::problem());
+  } else if (now() - since > 60 * k_minute_ns) {
+    alarms::raise(key,
+                  what + " for more than an hour: " + queue::problem() + ".");
+  }
 }
 
 std::string first(const json::Value &list) {
@@ -401,14 +422,7 @@ IC_Async read_queue() {
     const std::optional<std::vector<queue::Message>> messages =
         co_await queue::receive();
     if (!messages) {
-      if (get_number("queue.failing_ns") == 0) {
-        set_number("queue.failing_ns", now());
-        database::log("the reports can't be read: " + queue::problem());
-      } else if (now() - get_number("queue.failing_ns") > 60 * k_minute_ns) {
-        alarms::raise("queue", "Amazon's reports can't be read for more than "
-                               "an hour: " +
-                                   queue::problem() + ".");
-      }
+      failing("queue.failing_ns", "Amazon's reports can't be read");
       break;
     }
     set_number("queue.failing_ns", 0);
@@ -422,7 +436,11 @@ IC_Async read_queue() {
       database::log(std::to_string(strange) +
                     " messages in the queue are no reports");
     // What happened above is saved before the messages go
-    co_await queue::remove(*messages);
+    if (!co_await queue::remove(*messages)) {
+      failing("queue.stuck_ns", "Amazon's reports can't be deleted");
+      break;
+    }
+    set_number("queue.stuck_ns", 0);
   }
   database::run("DELETE FROM incidents WHERE at_ns < ?", now() - k_week_ns);
   if (const int64_t missing = unreported(); missing != 0)
@@ -465,7 +483,7 @@ void count_twice(int64_t id) {
     canister = query.text(0);
     outbox_id = query.text(1).substr(0, query.text(1).find('/'));
   }
-  if (tries_left(canister, outbox_id, id)) went_twice(id);
+  if (other_try("sent", canister, outbox_id, id)) went_twice(id);
 }
 
 int64_t twice() {

@@ -24,8 +24,8 @@ The other records are only advised. After 30 days without a reason to stay, the 
 Each minute the canister reads Amazon's reports from a queue. Without mail for a day it reads every 10 minutes.
 
 - **The mail server hears** of a bounce, a complaint, a mail that Amazon refused later, and a mail in doubt that did leave. We try for 7 days.
-- **A customer is paused** after 5 hard bounces in 7 days that are more than 5% of its recipients, or after 2 complaints. The numbers are settings. A person of us looks into it and uses `allow_sending`.
-- **An alarm goes out as a mail** to `alarm_to`, and into the log: a customer is paused, Amazon reviews or stops our account, a mail went twice, Amazon sent no report on a mail within the hour, few cycles, the key is due. The same alarm comes once a day at most. While nothing can go out, that is in the log and in `status`; the mail about it comes when sending goes on, within a week. An emergency stop of all customers holds back no alarm.
+- **A customer is paused** after 5 hard bounces in 7 days that are more than 5% of its recipients, or after 2 complaints. The numbers are settings. A complaint about a mail that is more than 8 days old is not seen, as we know nothing of that mail any more. A person of us looks into it and uses `allow_sending`.
+- **An alarm goes out as a mail** to `alarm_to`, and into the log: a customer is paused, Amazon reviews or stops our account, a mail went twice, Amazon sent no report on a mail within the hour, few cycles, the key is due. The same alarm comes once a day at most; a second pause of a customer is a new one. While nothing can go out, that is in the log and in `status`; the mail about it comes when sending goes on, within a week. An emergency stop of all customers holds back no alarm.
 
 The addresses of a bounce or a complaint are kept until the mail server took the report, 7 days at most. No other address from a mail is ever stored.
 

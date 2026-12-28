@@ -57,13 +57,18 @@ IC_Task<std::optional<std::vector<Message>>> receive() {
   co_return out;
 }
 
-IC_Task<void> remove(std::vector<Message> messages) {
+IC_Task<bool> remove(std::vector<Message> messages) {
   std::string entries;
   for (size_t i = 0; i < messages.size(); ++i)
     entries += (i > 0 ? ",{\"Id\":\"" : "{\"Id\":\"") + std::to_string(i) +
                "\",\"ReceiptHandle\":" + json::quote(messages[i].receipt) + "}";
-  co_await call("DeleteMessageBatch",
-                "{" + url() + ",\"Entries\":[" + entries + "]}", 65'536);
+  const std::optional<json::Value> body =
+      co_await call("DeleteMessageBatch",
+                    "{" + url() + ",\"Entries\":[" + entries + "]}", 65'536);
+  if (!body) co_return false;
+  // Amazon says 200 also when it deleted none
+  g_problem = "Amazon kept some of them";
+  co_return (*body)["Failed"].items.empty();
 }
 
 } // namespace queue

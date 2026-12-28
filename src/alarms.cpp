@@ -41,6 +41,12 @@ void raise(const std::string &kind, const std::string &text) {
   database::log("alarm: " + text);
 }
 
+void paused(const Customer &customer, const std::string &text) {
+  raise("paused " + customer.canister + " " +
+            std::to_string(customer.forgiven_ns),
+        text);
+}
+
 IC_Async send() {
   const Settings s = settings::get();
   if (s.alarm_from.empty() || s.alarm_to.empty() || !gate::closed().empty())

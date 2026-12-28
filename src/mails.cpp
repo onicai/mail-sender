@@ -528,9 +528,9 @@ IC_Async relay_send_async() {
       if (customer && customer->stopped.empty()) {
         customers::stop(canister, "the mail provider paused it");
         database::log(canister + " is stopped: Amazon paused it");
-        alarms::raise("paused " + canister,
-                      "Amazon paused mail server " + canister +
-                          ". Look into it there, then use allow_sending.");
+        alarms::paused(*customer,
+                       "Amazon paused mail server " + canister +
+                           ". Look into it there, then use allow_sending.");
       }
     }
   }

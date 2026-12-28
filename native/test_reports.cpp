@@ -28,6 +28,7 @@ int g_outbox = 50'000;
 struct Amazon {
   std::vector<std::string> queue;
   bool queue_answers = true;
+  bool queue_deletes = true;
   std::string message_id = "0100-a";
   int send_status = 200;
   int alarm_status = 200;
@@ -62,6 +63,8 @@ answer(const IC_HttpOutcallRequest &request) {
                 std::to_string(i) +
                 "\",\"Body\":" + json::quote(g_amazon.queue[i]) + "}";
       text = "{\"Messages\":[" + list + "]}";
+    } else if (!g_amazon.queue_deletes) {
+      text = R"({"Successful":[],"Failed":[{"Id":"0"}]})";
     } else {
       const size_t n = std::min<size_t>(g_amazon.queue.size(), 10);
       g_amazon.removed += static_cast<int>(n);
@@ -443,12 +446,15 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     expect(test, CALL(test, relaySend, mail_of(mail.outbox_id), MAIL_SERVER),
            "Bad content");
   }
-  {
-    const std::string test = "Amazon refuses the first try, the second is open";
+  for (const bool leaves : {false, true}) {
+    const std::string test =
+        std::string("Amazon refuses the first try, the second is ") +
+        (leaves ? "sent" : "in doubt");
     g_amazon.send_status = 429;
     const Sent mail = send(test);
     outcall::set_answerer(nullptr);
-    amazon_says(500, "{}", "InternalFailure");
+    if (leaves) amazon_says(200, R"({"MessageId":"0100-second"})");
+    else amazon_says(500, "{}", "InternalFailure");
     mock_ic.set_auto_drain(false);
     const auto call = mock_ic.start_call(
         test, relaySend, encoded(test, "relaySend", mail_of(mail.outbox_id)),
@@ -458,10 +464,11 @@ void test_doubt_and_twice(MockIC &mock_ic) {
     g_amazon.queue = {
         event(mail, "Reject", R"(,"reject":{"reason":"Bad content"})")};
     CALL(test, dev_work, "()");
+    expect(test, now(test), "reports_waiting = 0"); // it can still leave
     mock_ic.drain();
     mock_ic.set_auto_drain(true);
     expect(test, decoded(test, "relaySend", mock_ic.reply_hex(call)),
-           "sending");
+           leaves ? "{ sent }" : "sending");
     CALL(test, test_key, "(\"" + KEY_ID + "\")");
   }
   {
@@ -564,6 +571,19 @@ void test_pausing(MockIC &mock_ic) {
     g_amazon.queue = {complaint(send(test), "c2")};
     work(test);
     expect(test, send(test).reply, "marked its mail as spam");
+  }
+  {
+    const std::string test = "a second pause on the same day is an alarm too";
+    for (int i = 0; i < 6; ++i)
+      work(test);
+    check(test, alarmed("2 complaints"), "no first alarm");
+    g_amazon.alarms.clear();
+    CALL(test, allow_sending, who);
+    later(test, 1);
+    g_amazon.queue = {complaint(send(test), "c5"), complaint(send(test), "c6")};
+    for (int i = 0; i < 6; ++i)
+      work(test);
+    check(test, alarmed("2 complaints"), "no second alarm");
     fresh(test);
   }
 }
@@ -669,6 +689,22 @@ void test_queue_and_account(MockIC &mock_ic) {
       work(test);
     check(test, alarmed("reports can't be read"), "no alarm");
     g_amazon.queue_answers = true;
+  }
+  {
+    const std::string test = "messages that can't be deleted raise an alarm";
+    g_amazon.queue_deletes = false;
+    g_amazon.queue = {"{}"};
+    work(test);
+    g_amazon.queue.clear(); // Amazon hides it for a while
+    work(test);
+    g_amazon.queue = {"{}"};
+    later(test, 3700);
+    for (int i = 0; i < 6; ++i)
+      work(test);
+    check(test, alarmed("reports can't be deleted"), "no alarm");
+    g_amazon.queue_deletes = true;
+    work(test);
+    check(test, g_amazon.queue.empty(), "it is still there");
   }
   {
     const std::string test = "an alarm that Amazon refuses is sent later";
