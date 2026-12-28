@@ -58,7 +58,7 @@ def canister(server: Mock, network: str, identity: str, principal: str) -> None:
 
 @pytest.fixture(autouse=True)
 def fresh(server: Mock, canister: None) -> None:
-    server.change(fault="")
+    server.change(fault="", reports="normal")
     server.ses.mails.clear()
     assert "in use" in call("test_key", f'("{KEY_ID}")')
 
@@ -91,7 +91,8 @@ def test__a_busy_amazon_is_later(server: Mock) -> None:
 def test__without_a_clear_answer_it_is_never_sent_again(
     server: Mock, mode: str
 ) -> None:
-    server.change(fault=mode)
+    # A report would say that it left
+    server.change(fault=mode, reports="never")
     assert "sending" in call("relaySend", mail(mode))
     reached = len(server.ses.mails)
     # The network's own code can repeat a request whose connection broke
@@ -145,6 +146,7 @@ def test__a_domain_becomes_ready(server: Mock, principal: str) -> None:
 
 def test__a_bounce_is_read_from_the_queue(server: Mock) -> None:
     server.queue.messages.clear()
+    waiting = number(call("status"), "reports_waiting")
     assert "sent" in call("relaySend", mail(to=["bounce@simulator.amazonses.com"]))
     assert len(server.queue.messages) == 2
     began = time.time()
@@ -155,7 +157,7 @@ def test__a_bounce_is_read_from_the_queue(server: Mock) -> None:
         call("dev_work")
         time.sleep(3)
     # It waits there, as this customer is no canister that could take it
-    assert number(call("status"), "reports_waiting") == 1
+    assert number(call("status"), "reports_waiting") == waiting + 1
     assert not server.problems
 
 

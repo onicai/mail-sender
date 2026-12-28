@@ -92,7 +92,7 @@ make mock-aws MOCK_ARGS="--mail-server <canister id of the mail server>"
 
 ## Smoke test
 
-A real mail server ([email-canister](https://github.com/onicai/email-canister)) and its webmail send through this canister to the mock, all on a local network. Put `mail-sender-test.wasm`, `email-canister-test.wasm` and `webmail.wasm` in one folder. CI keeps them as artifacts of its runs.
+A real mail server ([email-canister](https://github.com/onicai/email-canister)) and its webmail send through this canister to the mock, all on a local network. Put `mail-sender-test.wasm`, `email-canister-test.wasm` and `webmail.wasm` in one folder. CI keeps the first for 14 days (`mail-sender-test`), and email-canister's CI the other two for 3 days (`email-canister-test-wasms`), in runs that built them.
 
 ```bash
 make smoke WASMS=<folder>

@@ -20,7 +20,6 @@ IC_Task<Result> perform(IC_HttpOutcallRequest request);
 // Where the tests' own server stands in for every other one, such as
 // http://localhost:8000; empty for the real ones
 void set_test_server(const std::string &url);
-std::string test_server();
 // The native tests answer themselves; null stands for no answer
 using Answerer =
     std::function<std::optional<IC_HttpOutcallResponse>(IC_HttpOutcallRequest)>;

@@ -83,6 +83,14 @@ class Setup:
         return self.icp("canister", "status", canister, "--id-only")
 
     def start(self, wasms: Path) -> None:
+        project = self.folder / "icp.yaml"
+        if project.is_file() and project.read_text(encoding="utf-8") == PROJECT:
+            # An earlier run, and perhaps its network
+            try:
+                self.stop()
+            except RuntimeError:
+                pass
+            shutil.rmtree(self.folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         for name in WASMS:
             shutil.copyfile(wasms / name, self.folder / name)
@@ -149,7 +157,9 @@ class Setup:
         )
         assert "is in use" in said, said
         # A mail that must wait is tried again after seconds, not minutes
-        self.call(BACKEND, "dev_outbox_later", "(5, 10, 259_200)")
+        second = 1_000_000_000
+        times = f"({5 * second}, {10 * second}, {3 * 86_400 * second})"
+        self.call(BACKEND, "dev_outbox_later", times)
 
     def add_person(self, principal: str, local: str) -> None:
         self.call(
