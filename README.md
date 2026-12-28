@@ -25,7 +25,7 @@ Each minute the canister reads Amazon's reports from a queue. Without mail for a
 
 - **The mail server hears** of a bounce, a complaint, a mail that Amazon refused later, and a mail in doubt that did leave. We try for 7 days.
 - **A customer is paused** after 5 hard bounces in 7 days that are more than 5% of its recipients, or after 2 complaints. The numbers are settings. A person of us looks into it and uses `allow_sending`.
-- **An alarm goes out as a mail** to `alarm_to`, and into the log: a customer is paused, Amazon reviews or stops our account, a mail went twice, Amazon sent no report on a mail within the hour, few cycles, the key is due. The same alarm comes once a day at most. While nothing can go out, that is in the log and in `status`; the mail about it comes when sending goes on.
+- **An alarm goes out as a mail** to `alarm_to`, and into the log: a customer is paused, Amazon reviews or stops our account, a mail went twice, Amazon sent no report on a mail within the hour, few cycles, the key is due. The same alarm comes once a day at most. While nothing can go out, that is in the log and in `status`; the mail about it comes when sending goes on. An emergency stop of all customers holds back no alarm.
 
 The addresses of a bounce or a complaint are kept until the mail server took the report, 7 days at most. No other address is ever stored.
 
@@ -33,7 +33,7 @@ The addresses of a bounce or a complaint are kept until the mail server took the
 
 - **Our code sends a mail once.** After a timeout or an unclear answer of Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered. When Amazon clearly refuses a mail for now, such as when it is too busy, the mail server hears "later" and may ask again.
 - **A mail can still go twice, rarely.** When a connection fails, the network's own code repeats the request.
-- **One node sees each request and gives the answer.** It could read the mail and lie about the answer, also so that a mail goes twice. It never sees the key, only a signature that is good for this request and a few minutes.
+- **One node sees each request and gives the answer.** It could read the mail and lie about the answer, also so that a mail goes twice. It could also invent a bounce or a complaint, and enough of those pause a customer: look at Amazon's own numbers before `allow_sending`. It never sees the key, only a signature that is good for this request and a few minutes.
 - **The key to Amazon is in the canister's memory.** No method gives it back, and it is in no log or error text. On its way in, the network's entry server and the nodes of the subnet can read it. The canister's controllers could reach it with other code or a snapshot, and so could whoever breaks into a node of the subnet.
 
 ## The code
