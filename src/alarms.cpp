@@ -34,6 +34,8 @@ void raise(const std::string &kind, const std::string &text) {
                        kind, now() - k_day_ns) != 0)
     return;
   database::run("DELETE FROM alarms WHERE at_ns < ?", now() - k_keep_ns);
+  // The same one from a day before that still waits: one mail is enough
+  database::run("DELETE FROM alarms WHERE kind = ? AND sent = 0", kind);
   database::run("INSERT INTO alarms(at_ns, kind, what) VALUES(?, ?, ?)", now(),
                 kind, text);
   database::log("alarm: " + text);
@@ -47,12 +49,16 @@ IC_Async send() {
   std::string text;
   {
     // One that waited for a week is in the log only
-    Query query("SELECT id, what FROM alarms WHERE sent = 0 AND at_ns > ? "
-                "AND next_ns <= ? ORDER BY id LIMIT 1",
-                now() - k_wait_ns, now());
+    Query query(
+        "SELECT id, what, at_ns FROM alarms WHERE sent = 0 AND at_ns > ? "
+        "AND next_ns <= ? ORDER BY id LIMIT 1",
+        now() - k_wait_ns, now());
     if (!query.next()) co_return;
     id = query.integer(0);
     text = query.text(1);
+    const int64_t hours = (now() - query.integer(2)) / k_hour_ns;
+    if (hours >= 24)
+      text += " This alarm is " + std::to_string(hours) + " hours old.";
   }
   // Before the call: never twice, also when the answer gets lost
   database::run("UPDATE alarms SET sent = 1 WHERE id = ?", id);

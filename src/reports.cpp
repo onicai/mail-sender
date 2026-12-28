@@ -280,6 +280,8 @@ void rejected(const Mail &mail, const json::Value &reject) {
       "UPDATE mails SET state = 'rejected', reason = ?, ended_ns = ?, "
       "reported_ns = ? WHERE id = ?",
       reason, now(), now(), mail.id);
+  // Another try got out: to the mail server, the mail is sent
+  if (tries_left(mail.canister, mail.outbox_id, mail.id)) return;
   tell(mail, "rejected", {}, reason, now());
 }
 
