@@ -5,6 +5,7 @@
 
 #include "database.h"
 #include "ic_api.h"
+#include "names.h"
 
 namespace settings {
 
@@ -28,7 +29,10 @@ std::vector<std::pair<const char *, std::string *>> texts(Settings &s) {
   return {{"region", &s.region},
           {"account", &s.account},
           {"configuration_set", &s.configuration_set},
-          {"manager", &s.manager}};
+          {"manager", &s.manager},
+          {"queue", &s.queue},
+          {"alarm_from", &s.alarm_from},
+          {"alarm_to", &s.alarm_to}};
 }
 
 std::vector<std::pair<const char *, uint64_t *>> numbers(Settings &s) {
@@ -41,6 +45,10 @@ std::vector<std::pair<const char *, uint64_t *>> numbers(Settings &s) {
           {"most", &s.most},
           {"total_per_day", &s.total_per_day},
           {"total_percent", &s.total_percent},
+          {"bounces", &s.bounces},
+          {"bounces_percent", &s.bounces_percent},
+          {"complaints", &s.complaints},
+          {"low_cycles_t", &s.low_cycles_t},
           {"doubt_minutes", &s.doubt_minutes},
           {"key_days", &s.key_days}};
 }
@@ -77,6 +85,14 @@ std::string set(Settings s) {
   for (const auto &[key, value] : numbers(s)) {
     if (*value > k_most) return std::string(key) + " is more than 1000000";
   }
+  if (s.queue.size() > 80 || !all_of(s.queue, "-_"))
+    return "the queue has a wrong name";
+  for (const std::string *address : {&s.alarm_from, &s.alarm_to}) {
+    if (!address->empty() && !names::valid_address(*address))
+      return "an alarm address is not valid";
+  }
+  if (s.bounces == 0 || s.complaints == 0)
+    return "0 bounces or complaints would pause everybody";
   if (s.first_days > k_most_days || s.key_days > k_most_days)
     return "first_days or key_days is more than 36500";
   if (s.total_percent > 100) return "total_percent is more than 100";

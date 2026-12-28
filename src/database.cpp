@@ -34,7 +34,8 @@ CREATE TABLE customers(
   people INTEGER NOT NULL DEFAULT 0, -- as its last mail said
   stopped TEXT NOT NULL DEFAULT '',  -- why, or empty
   by_hand INTEGER NOT NULL,  -- 0: the manager says that it is one of ours
-  checked_ns INTEGER NOT NULL -- when the manager last said so, 0: no longer
+  checked_ns INTEGER NOT NULL, -- when the manager last said so, 0: no longer
+  forgiven_ns INTEGER NOT NULL DEFAULT 0 -- what bounced before doesn't count
 ) WITHOUT ROWID;
 
 -- Who wants to send for which domain. More than one can want a domain, but only
@@ -88,10 +89,49 @@ CREATE TABLE mails(
   state TEXT NOT NULL, -- open, sent, rejected or later
   reason TEXT NOT NULL DEFAULT '',
   ended_ns INTEGER NOT NULL DEFAULT 0,
+  amazon_id TEXT NOT NULL DEFAULT '',     -- the first number it got there
+  reported_ns INTEGER NOT NULL DEFAULT 0, -- when Amazon's first report came
+  doubt INTEGER NOT NULL DEFAULT 0, -- 1: the mail server was not told "sent"
+  twice INTEGER NOT NULL DEFAULT 0, -- 1: Amazon has it under two numbers
   UNIQUE(canister, outbox_id)
 );
 CREATE INDEX mails_by_time ON mails(created_ns);
 CREATE INDEX mails_by_customer ON mails(canister, created_ns);
+
+-- What counts against a customer, for 7 days
+CREATE TABLE incidents(
+  id TEXT PRIMARY KEY, -- so that a report counts once
+  canister TEXT NOT NULL,
+  kind TEXT NOT NULL, -- bounced, soft, complained or rejected
+  recipients INTEGER NOT NULL,
+  at_ns INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX incidents_by_customer ON incidents(canister, at_ns);
+
+-- What the mail servers must still hear. The only place that holds addresses:
+-- those that a bounce or a complaint is about, until the mail server has them,
+-- 7 days at most.
+CREATE TABLE reports(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  canister TEXT NOT NULL,
+  outbox_id TEXT NOT NULL,
+  kind TEXT NOT NULL, -- as in RelayReport
+  recipients TEXT NOT NULL, -- one to a line
+  reason TEXT NOT NULL,
+  at_ns INTEGER NOT NULL,   -- when it happened
+  made_ns INTEGER NOT NULL, -- when we heard of it
+  next_ns INTEGER NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX reports_by_next ON reports(next_ns);
+
+CREATE TABLE alarms(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_ns INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  what TEXT NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0 -- 1 from the moment that it goes out
+);
 
 CREATE TABLE log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,

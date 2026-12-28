@@ -45,8 +45,4 @@ void look_again(bool other_place);
 // Nothing when a round is running.
 IC_Async work();
 
-// Starts the rounds, one each minute. For canister_init and
-// canister_post_upgrade.
-void start();
-
 } // namespace domains

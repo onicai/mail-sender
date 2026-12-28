@@ -4,11 +4,13 @@
 
 #include <string>
 
+#include "alarms.h"
 #include "api.h"
 #include "database.h"
 #include "domains.h"
 #include "ic_api.h"
 #include "outcall.h"
+#include "reports.h"
 #include "ses.h"
 
 namespace {
@@ -48,11 +50,15 @@ void dev_domain() {
   ic_api.to_wire();
 }
 
-// The round that a timer starts, now
+// What the timers start, now
 void dev_work() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
   domains::work();
+  reports::read_queue();
+  reports::bring();
+  alarms::look();
+  alarms::send();
   ic_api.to_wire();
 }
 

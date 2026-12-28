@@ -1,0 +1,114 @@
+#include "alarms.h"
+
+#include <utility>
+#include <vector>
+
+#include "aws.h"
+#include "database.h"
+#include "gate.h"
+#include "ic0.h"
+#include "ic_api.h"
+#include "json.h"
+#include "keys.h"
+#include "settings.h"
+
+using database::get_number;
+using database::get_text;
+using database::k_day_ns;
+using database::k_second_ns;
+using database::now;
+using database::Query;
+
+namespace alarms {
+
+namespace {
+const int64_t k_hour_ns = 3600 * k_second_ns;
+const int64_t k_keep_ns = 90 * k_day_ns;
+} // namespace
+
+void raise(const std::string &kind, const std::string &text) {
+  if (database::number("SELECT COUNT(*) FROM alarms WHERE kind = ? AND at_ns > "
+                       "?",
+                       kind, now() - k_day_ns) != 0)
+    return;
+  database::run("DELETE FROM alarms WHERE at_ns < ?", now() - k_keep_ns);
+  database::run("INSERT INTO alarms(at_ns, kind, what) VALUES(?, ?, ?)", now(),
+                kind, text);
+  database::log("alarm: " + text);
+}
+
+IC_Async send() {
+  const Settings s = settings::get();
+  if (s.alarm_from.empty() || s.alarm_to.empty() || !gate::closed().empty())
+    co_return;
+  int64_t id = 0;
+  std::string text;
+  {
+    // One that waited for a day is in the log only
+    Query query("SELECT id, what FROM alarms WHERE sent = 0 AND at_ns > ? "
+                "ORDER BY id LIMIT 1",
+                now() - k_day_ns);
+    if (!query.next()) co_return;
+    id = query.integer(0);
+    text = query.text(1);
+  }
+  // Before the call: never twice, also when the answer gets lost
+  database::run("UPDATE alarms SET sent = 1 WHERE id = ?", id);
+  aws::Request request;
+  request.service = "ses";
+  request.method = "POST";
+  request.path = "/v2/email/outbound-emails";
+  request.headers["content-type"] = "application/json";
+  request.body =
+      "{\"FromEmailAddress\":" + json::quote(s.alarm_from) +
+      ",\"Destination\":{\"ToAddresses\":[" + json::quote(s.alarm_to) +
+      "]},\"Content\":{\"Simple\":{\"Subject\":{\"Data\":\"Alarm of the "
+      "sending canister\"},\"Body\":{\"Text\":{\"Charset\":\"UTF-8\","
+      "\"Data\":" +
+      json::quote(text) + "}}}}}";
+  const aws::Answer answer = co_await aws::call(std::move(request));
+  if (answer.kind == aws::Answer::Kind::NotMade || answer.status == 429)
+    database::run("UPDATE alarms SET sent = 0 WHERE id = ?", id);
+  else if (answer.kind != aws::Answer::Kind::Answered || answer.status >= 300)
+    database::log("the mail for alarm " + std::to_string(id) +
+                  " failed: HTTP " + std::to_string(answer.status) + " " +
+                  answer.error);
+}
+
+IC_Async look() {
+  const Settings s = settings::get();
+  __uint128_t cycles = 0;
+  ic0_canister_cycle_balance128(reinterpret_cast<uintptr_t>(&cycles));
+  if (cycles < static_cast<__uint128_t>(s.low_cycles_t) * 1'000'000'000'000)
+    raise("cycles", "The sending canister has less than " +
+                        std::to_string(s.low_cycles_t) +
+                        " trillion cycles left.");
+  bool in_use = false;
+  for (const keys::Info &key : keys::list()) {
+    in_use = in_use || key.used;
+    if (key.used &&
+        now() - key.added_ns >= static_cast<int64_t>(s.key_days) * k_day_ns)
+      raise("key", "The key to Amazon is " + std::to_string(s.key_days) +
+                       " days old. Hand in a new one.");
+  }
+  if (!in_use || now() - get_number("account.asked_ns") < k_hour_ns ||
+      now() - get_number("account.tried_ns") < k_hour_ns ||
+      !gate::closed().empty())
+    co_return;
+  database::set_number("account.tried_ns", now());
+  const std::string before = get_text("account.review");
+  const std::string problem = co_await gate::ask("");
+  // No answer to this question holds up no mail
+  if (problem == gate::k_no_answer) co_return;
+  if (!problem.empty()) {
+    gate::close(problem);
+    raise("account", "Nothing goes out: " + problem + ".");
+  }
+  const std::string review = get_text("account.review");
+  if (review != before && review != "HEALTHY")
+    raise("review " + review, "Amazon's judgement of our account is now " +
+                                  review +
+                                  ". Look into the account at Amazon.");
+}
+
+} // namespace alarms

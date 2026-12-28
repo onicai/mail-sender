@@ -57,6 +57,9 @@ type Settings = record {
   // The canister whose method deployment tells which mail servers are ours.
   // Empty: only those of set_customer.
   manager : text;
+  queue : text; // the name of the one at Amazon with SES's reports
+  alarm_from : text; // an address that may send with our account at Amazon
+  alarm_to : text;
   // How many recipients a customer may write to in 24 hours: base, and
   // per_person for each person, but never more than most. The first three
   // numbers hold in the first first_days days.
@@ -70,6 +73,12 @@ type Settings = record {
   // All customers together: this number, or this share of Amazon's own limit
   total_per_day : nat64;
   total_percent : nat64;
+  // A customer is paused after so many hard bounces in 7 days, when they are
+  // more than this share of its recipients, or after so many complaints
+  bounces : nat64;
+  bounces_percent : nat64;
+  complaints : nat64;
+  low_cycles_t : nat64; // trillion; an alarm below it
   doubt_minutes : nat64; // then a mail without a clear answer is unknown
   key_days : nat64; // then the key is due for a new one
 };
@@ -95,6 +104,10 @@ type Status = record {
   recipients_today : nat64; // of all customers, in the last 24 hours
   limit_today : nat64;
   in_doubt : nat64; // mails without a clear answer in the last 7 days
+  twice : nat64; // mails that went twice, in the last 7 days
+  unreported : nat64; // mails that Amazon took, without its report in an hour
+  queue_read_ns : nat64; // when the reports were last read
+  reports_waiting : nat64; // for mail servers that did not take them yet
   cycles : nat;
   memory_bytes : nat64;
 };
@@ -154,6 +167,7 @@ service : () -> {
   // Emergency stop, of one mail server or, with null, of all. The people whose
   // mail waits see the reason for one. Mail under way is not called back.
   "stop_sending" : (opt principal, text) -> ();
+  // Bounces and complaints from before are forgiven
   "allow_sending" : (opt principal) -> ();
 
   "get_settings" : () -> (Settings) query;

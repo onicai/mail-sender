@@ -71,3 +71,4 @@ void test_controllers(MockIC &mock_ic);
 void test_keys(MockIC &mock_ic);
 void test_mails(MockIC &mock_ic);
 void test_domains(MockIC &mock_ic);
+void test_reports(MockIC &mock_ic);

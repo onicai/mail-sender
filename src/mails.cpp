@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "alarms.h"
 #include "api.h"
 #include "aws.h"
 #include "customers.h"
@@ -15,6 +16,7 @@
 #include "json.h"
 #include "keys.h"
 #include "names.h"
+#include "reports.h"
 #include "ses.h"
 #include "settings.h"
 
@@ -310,7 +312,8 @@ Status later(int64_t id, const std::string &reason) {
 struct Verdict {
   enum class Kind { Sent, Refused, Later, CloseGate, WhoIsPaused, Doubt };
   Kind kind;
-  std::string reason; // for the person who wrote the mail
+  std::string reason;      // for the person who wrote the mail
+  std::string amazon_id{}; // of a mail that was sent
 };
 
 // Whether it is about our key or our account, and so the same for every mail
@@ -333,7 +336,7 @@ Verdict judge(const aws::Answer &answer) {
   if (answer.status < 300) {
     const json::Value body = json::parse(answer.body).value_or(json::Value{});
     if (body["MessageId"].text.empty()) return {Kind::Doubt, ""};
-    return {Kind::Sent, ""};
+    return {Kind::Sent, "", body["MessageId"].text};
   }
   if (answer.status == 429 || answer.error == "ThrottlingException" ||
       answer.error == "LimitExceededException")
@@ -475,12 +478,16 @@ IC_Async relay_send_async() {
       if (customer && customer->stopped.empty()) {
         customers::stop(canister, "the mail provider paused it");
         database::log(canister + " is stopped: Amazon paused it");
+        alarms::raise("paused " + canister,
+                      "Amazon paused mail server " + canister +
+                          ". Look into it there, then use allow_sending.");
       }
     }
   }
   switch (verdict.kind) {
   case Verdict::Kind::Sent:
     end(id, "sent", "");
+    reports::numbered(id, verdict.amazon_id);
     if (!database::get_text("mails.trouble").empty())
       database::set_text("mails.trouble", "");
     break;
@@ -498,6 +505,7 @@ IC_Async relay_send_async() {
     co_return;
   case Verdict::Kind::Doubt:
     // It stays open: Amazon's report, or the time, decides
+    database::run("UPDATE mails SET doubt = 1 WHERE id = ?", id);
     gate::close("no clear answer to mail " + std::to_string(id));
     break;
   }

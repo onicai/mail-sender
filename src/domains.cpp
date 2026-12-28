@@ -524,12 +524,6 @@ void look_again(bool other_place) {
   database::run("UPDATE domains SET next_ns = 0");
 }
 
-void start() {
-  g_running_since = 0;
-  IC_API::set_timer_recurring(60 * static_cast<uint64_t>(k_second_ns),
-                              [] { work(); });
-}
-
 } // namespace domains
 
 void relayDomain() { domains::relay_domain_async(); }

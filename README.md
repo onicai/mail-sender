@@ -19,6 +19,16 @@ A mail server may send for a domain when all of these hold. The canister looks w
 
 The other records are only advised. After 30 days without a reason to stay, the domain's place at Amazon is deleted. So never use the canister's account at Amazon for a domain that was set up there by hand and that a mail server also asks for.
 
+## Reports and alarms
+
+Each minute the canister reads Amazon's reports from a queue. Without mail for a day it reads every 10 minutes.
+
+- **The mail server hears** of a bounce, a complaint, a mail that Amazon refused later, and a mail in doubt that did leave. We try for 7 days.
+- **A customer is paused** after 5 hard bounces in 7 days that are more than 5% of its recipients, or after 2 complaints. The numbers are settings. A person of us looks into it and uses `allow_sending`.
+- **An alarm goes out as a mail** to `alarm_to`, and into the log: a customer is paused, Amazon reviews or stops our account, a mail went twice, Amazon sent no report on a mail within the hour, few cycles, the key is due. The same alarm comes once a day at most.
+
+The addresses of a bounce or a complaint are kept until the mail server took the report, 7 days at most. No other address is ever stored.
+
 ## What it promises, and what it can't
 
 - **Our code sends a mail once.** After a timeout or an error at Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered.
@@ -39,6 +49,9 @@ The other records are only advised. After 30 days without a reason to stay, the 
 | `src/dns.cpp`        | DNS records, over HTTPS                                           |
 | `src/gate.cpp`       | When nothing may leave: the emergency stop, and trouble at Amazon |
 | `src/keys.cpp`       | The keys to Amazon. The only file that reads a secret             |
+| `src/queue.cpp`      | The queue at Amazon with its reports                              |
+| `src/reports.cpp`    | What Amazon reports, pausing, and telling the mail servers        |
+| `src/alarms.cpp`     | What we must hear about, as a mail                                |
 | `src/aws.cpp`        | One signed request                                                |
 | `src/outcall.cpp`    | The one place that calls out over HTTPS                           |
 | `src/sigv4.cpp`      | Amazon's signature                                                |
@@ -61,7 +74,7 @@ Take the wasm of the `reproducible-build` job of `main`'s last run, and compare 
 
 1. Create the canister on the confidential subnet, with only our controllers, and leave the visibility of its log, status and snapshots at "controllers".
 2. Install the wasm. It takes no argument. Nothing can be sent yet.
-3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records.
+3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number, the configuration set and the queue at Amazon, the addresses for alarms, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records.
 4. Hand in the key: `scripts/hand-in-key.sh <canister id> <identity>`. It asks for the key at the keyboard, so that the secret is in no file, no command line and no history.
 5. Look at `status`.
 

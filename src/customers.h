@@ -13,12 +13,13 @@
 struct Customer {
   std::string canister;
   int64_t since_ns{0};
-  bool trusted{false};   // no first period
-  uint64_t per_day{0};   // a limit of its own, or 0
-  uint64_t people{0};    // as its last mail said
-  std::string stopped;   // why it may not send now, or empty
-  bool by_hand{false};   // false: it is the manager's
-  int64_t checked_ns{0}; // when the manager last said so, 0: no longer
+  bool trusted{false};    // no first period
+  uint64_t per_day{0};    // a limit of its own, or 0
+  uint64_t people{0};     // as its last mail said
+  std::string stopped;    // why it may not send now, or empty
+  bool by_hand{false};    // false: it is the manager's
+  int64_t checked_ns{0};  // when the manager last said so, 0: no longer
+  int64_t forgiven_ns{0}; // bounces and complaints before it don't count
 };
 
 namespace customers {
@@ -41,7 +42,7 @@ void put(const std::string &canister, bool trusted, uint64_t per_day);
 bool remove(const std::string &canister);
 void set_people(const std::string &canister, uint64_t people);
 
-// Empty: it may send again. Replies whether there is such a customer.
+// Empty: it may send again, and what bounced before is forgiven. Replies whether there is such a customer.
 bool stop(const std::string &canister, const std::string &why);
 
 // Recipients in 24 hours
