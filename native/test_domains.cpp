@@ -83,7 +83,8 @@ struct World {
   bool paused = false;      // Amazon takes no mail
   bool cannot_look = false; // Amazon's own trouble with the DNS
   std::set<std::string> identities, tenants, verified, paused_tenants;
-  std::set<std::pair<std::string, std::string>> uses; // tenant and domain
+  std::set<std::pair<std::string, std::string>> uses;  // tenant and domain
+  std::set<std::pair<std::string, std::string>> ended; // uses taken away
   std::vector<std::string> asked; // "POST /v2/... {...}", and the urls
 
   void dkim(const std::string &name) {
@@ -157,6 +158,7 @@ IC_HttpOutcallResponse amazon(const std::string &method,
   const size_t slash = resource.find(":identity/");
   if (path == "/v2/email/tenants/resources/delete") {
     g_world.uses.erase({field("TenantName"), resource.substr(slash + 10)});
+    g_world.ended.insert({field("TenantName"), resource.substr(slash + 10)});
     return says(200, bytes("{}"));
   }
   if (path == "/v2/email/tenants/resources" && slash != std::string::npos)
@@ -556,6 +558,8 @@ void test_withdrawn() {
   check(test, g_world.identities.contains(NAME), "it is gone already");
   rounds(20);
   check(test, g_world.identities.empty(), "a place is left");
+  for (const std::string &who : {FIRST, SECOND})
+    check(test, g_world.ended.contains({who, NAME}), who + " still uses it");
   check(test, g_world.tenants.empty(), "a customer is left");
   customer(test, FIRST);
   is(test, look(test), "ready");
