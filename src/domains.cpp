@@ -352,6 +352,8 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   // What Amazon found was perhaps in the account that we left
   if (account() != account_before) d->records_ns = 0;
 
+  // Perhaps by a mistake: it is looked at again soon
+  const bool lost = named_other && d->state == "ready";
   const bool proved = now() - d->proved_ns < k_patience_ns;
   const bool there = verified && now() - d->records_ns < k_patience_ns;
   d->problem = "";
@@ -377,7 +379,7 @@ IC_Task<void> look(std::string name, std::string canister, int64_t round) {
   } else {
     d->state = "ready";
   }
-  const bool unclear = !trouble.empty() || !named.answered;
+  const bool unclear = lost || !trouble.empty() || !named.answered;
   // At once when a controller changed it meanwhile
   save(*d, setup() != before ? 0 : now() + (unclear ? k_again_ns : k_day_ns));
 }
