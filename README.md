@@ -55,3 +55,7 @@ Take the wasm of the `reproducible-build` job of `main`'s last run, and compare 
 **A new key, every 3 months:** make the second key in the AWS console and hand it in the same way. When the script says that it is in use, take the old one away with `remove_key`, and delete it in the console.
 
 **Emergency stop:** `stop_sending(null, "why")` for all, `stop_sending(opt principal "...", "why")` for one mail server, and `allow_sending` to go on.
+
+## License
+
+MIT, see [LICENSE](LICENSE). SQLite in `vendor/sqlite3/` is in the public domain.
