@@ -91,9 +91,10 @@ def test__a_busy_amazon_is_later(server: Mock) -> None:
 def test__without_a_clear_answer_it_is_never_sent_again(
     server: Mock, mode: str
 ) -> None:
+    number = mode.replace("_", "-")
     # A report would say that it left
     server.change(fault=mode, reports="never")
-    assert "sending" in call("relaySend", mail(mode))
+    assert "sending" in call("relaySend", mail(number))
     reached = len(server.ses.mails)
     # The network's own code can repeat a request whose connection broke
     assert reached >= (0 if mode == "lost" else 1)
@@ -101,7 +102,7 @@ def test__without_a_clear_answer_it_is_never_sent_again(
     assert "later" in call("relaySend", mail())
     server.change(fault="")
     assert "in use" in call("test_key", f'("{KEY_ID}")')
-    assert "sending" in call("relaySend", mail(mode))
+    assert "sending" in call("relaySend", mail(number))
     assert len(server.ses.mails) == reached
 
 
