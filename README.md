@@ -1,1 +1,61 @@
 # mail-sender: the canister that sends the mail of our managed deployments
+
+onicai runs mail servers ([email-canister](https://github.com/onicai/email-canister)) for customers. All of them send through this one canister, which calls Amazon SES itself, with HTTPS outcalls. No program of ours runs at Amazon.
+
+- A mail server calls `relaySend` with one mail. The network proves which canister calls, so it needs no key.
+- The canister checks the customer, the domain and the limits, signs the request and calls SES once, by one node of the network.
+- It answers `sent`, `rejected`, `later` (certainly not sent, ask again), or `sending` while it is under way or in doubt. After an hour in doubt it is `unknown`.
+- A mail's content is only in the call that brings it. It is never stored or logged.
+
+The methods are in [src/mail-sender.did](src/mail-sender.did).
+
+## What it promises, and what it can't
+
+- **Our code sends a mail once.** After a timeout or an unclear answer of Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered. When Amazon clearly refuses a mail for now, such as when it is too busy, the mail server hears "later" and may ask again.
+- **A mail can still go twice, rarely.** When a connection fails, the network's own code repeats the request.
+- **One node sees each request and gives the answer.** It could read the mail and lie about the answer, also so that a mail goes twice. It never sees the key, only a signature that is good for this request and a few minutes.
+- **The key to Amazon is in the canister's memory.** No method gives it back, and it is in no log or error text. On its way in, the network's entry server and the nodes of the subnet can read it. The canister's controllers could reach it with other code or a snapshot, and so could whoever breaks into a node of the subnet.
+
+## The code
+
+| File                 | What                                                              |
+| -------------------- | ----------------------------------------------------------------- |
+| `src/methods.cpp`    | The controllers' methods                                          |
+| `src/mails.cpp`      | `relaySend`, and what each answer of Amazon means                 |
+| `src/customers.cpp`  | Who may send, and how much                                        |
+| `src/gate.cpp`       | When nothing may leave: the emergency stop, and trouble at Amazon |
+| `src/keys.cpp`       | The keys to Amazon. The only file that reads a secret             |
+| `src/aws.cpp`        | One signed request                                                |
+| `src/sigv4.cpp`      | Amazon's signature                                                |
+| `src/settings.cpp`   | What a controller can change, and the values at the start         |
+| `src/database.cpp`   | SQLite in stable memory                                           |
+
+`src/sql.*`, `src/sqlite_vfs.c`, `src/sha256.*` and `vendor/sqlite3` come from email-canister.
+
+## Working on it
+
+- Everything goes through a pull request. CI ([cicd.yml](.github/workflows/cicd.yml)) runs all checks and tests.
+- A fix comes with a test that fails without it.
+- `make all-static` formats and lints. `make build-all`, `make test-native` and `make test-canister` build and test; the last one needs `icp network start -d` and a test identity.
+- The tests never call Amazon. `test/canister/fake_amazon.py` stands in, and the only keys are those of Amazon's published examples.
+- The log never has an address, a subject, a part of a mail or a key. `native/test_mails.cpp` and `test/test_secret.py` check it.
+
+**Not here yet:** how a customer's domain becomes ready. Until that is built, `relaySend` answers `later` for every mail.
+
+## Installing
+
+Take the wasm of the `reproducible-build` job of `main`'s last run, and compare its SHA-256 with a build of your own (`make docker-build`). Only the build without the `dev_` methods is ever installed.
+
+1. Create the canister on the confidential subnet, with only our controllers, and leave the visibility of its log, status and snapshots at "controllers".
+2. Install the wasm. It takes no argument. Nothing can be sent yet.
+3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region and the configuration set at Amazon.
+4. Hand in the key: `scripts/hand-in-key.sh <canister id> <identity>`. It asks for the key at the keyboard, so that the secret is in no file, no command line and no history.
+5. Look at `status`.
+
+**A new key, every 3 months:** make the second key in the AWS console and hand it in the same way. When the script says that it is in use, take the old one away with `remove_key`, and delete it in the console.
+
+**Emergency stop:** `stop_sending(null, "why")` for all, `stop_sending(opt principal "...", "why")` for one mail server, and `allow_sending` to go on.
+
+## License
+
+MIT, see [LICENSE](LICENSE). SQLite in `vendor/sqlite3/` is in the public domain.

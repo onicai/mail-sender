@@ -1,0 +1,6 @@
+icpp-pro==7.6.0
+pytest==9.2.0
+# The static checks (make check-static)
+black==26.10.1
+pylint==4.0.9
+mypy==1.13.0

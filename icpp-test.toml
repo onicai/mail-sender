@@ -1,0 +1,42 @@
+# The test build: adds the dev_* methods. Never deploy it.
+[build-wasm]
+canister = "mail-sender-test"
+did_path = "test/mail-sender-test.did"
+cpp_compile_flags = ["-DMAIL_SENDER_TEST_HOOKS"]
+cpp_paths = ["src/*.cpp"]
+cpp_include_dirs = ["vendor/sqlite3"]
+cpp_link_flags = ["-Wl,-z,stack-size=8388608"]
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []
+
+# SQLite, built once into a library, without LTO. test/test_build_config.py
+# checks that both files have the same table, as they share build-library/.
+[[build-library]]
+lib_name = "sqlite3"
+c_paths = ["vendor/sqlite3/sqlite3.c", "src/sqlite_vfs.c"]
+c_include_dirs = ["vendor/sqlite3"]
+c_compile_flags_defaults = ["-O3", "-fno-exceptions", "-fvisibility=hidden", "-DNDEBUG", "-DICPP_VERBOSE=0"]
+c_compile_flags = [
+    "-DSQLITE_OS_OTHER=1",
+    "-DSQLITE_THREADSAFE=0",
+    "-DSQLITE_OMIT_WAL",
+    "-DSQLITE_OMIT_LOAD_EXTENSION",
+    "-DSQLITE_DEFAULT_MEMSTATUS=0",
+    "-DSQLITE_TEMP_STORE=3",
+    "-DSQLITE_DQS=0",
+]
+
+[[build-library-native]]
+lib_name = "sqlite3"
+inherit_compile_flags = true
+
+# The canister as a native executable on the Mock IC: make test-native
+[build-native]
+cpp_paths = ["native/*.cpp"]
+cpp_include_dirs = []
+cpp_compile_flags = ["-DMAIL_SENDER_TEST_HOOKS"]
+cpp_link_flags = []
+c_paths = []
+c_include_dirs = []
+c_compile_flags = []

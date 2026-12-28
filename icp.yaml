@@ -1,0 +1,24 @@
+canisters:
+  - name: mail-sender
+    build:
+      steps:
+        - type: pre-built
+          path: build/mail-sender.wasm
+  - name: mail-sender-test
+    build:
+      steps:
+        - type: pre-built
+          path: build/mail-sender-test.wasm
+networks:
+  - name: local
+    mode: managed
+    gateway:
+      port: 0
+environments:
+  - name: local
+    network: local
+  # Never the test build
+  - name: ic
+    network: ic
+    canisters:
+      - mail-sender

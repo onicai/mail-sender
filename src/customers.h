@@ -1,0 +1,38 @@
+// The mail servers that may send, and how much each may send
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct Customer {
+  std::string canister;
+  int64_t since_ns{0};
+  bool trusted{false}; // no first period
+  uint64_t per_day{0}; // a limit of its own, or 0
+  uint64_t people{0};  // as its last mail said
+  std::string stopped; // why it may not send now, or empty
+};
+
+namespace customers {
+
+std::optional<Customer> find(const std::string &canister);
+std::vector<Customer> list();
+
+// Adds it, or changes these two
+void put(const std::string &canister, bool trusted, uint64_t per_day);
+bool remove(const std::string &canister);
+void set_people(const std::string &canister, uint64_t people);
+
+// Empty: it may send again. Replies whether there is such a customer.
+bool stop(const std::string &canister, const std::string &why);
+
+// Recipients in 24 hours
+uint64_t limit(const Customer &customer);
+uint64_t used(const std::string &canister);
+uint64_t total_limit();
+uint64_t total_used();
+
+} // namespace customers

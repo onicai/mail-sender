@@ -1,0 +1,120 @@
+// The sending canister: it takes the mail of our managed mail servers and hands
+// it to Amazon SES. relaySend belongs to the interface that the mail servers
+// know; all other methods are for this canister's controllers.
+
+type RelayAttachment = record { filename : text; base64 : text };
+
+type RelayRequest = record {
+  outboxId : text; // the mail's number, up to 128 letters, digits and -
+  fromUsername : text; // the part before the @
+  to : vec text;
+  cc : vec text;
+  bcc : vec text;
+  subject : text;
+  htmlBody : text;
+  attachments : vec RelayAttachment;
+  domain : opt text; // null from an old mail server, which is refused
+  people : opt nat64; // with access to a mailbox, for the daily limit
+};
+
+type RelayStatus = variant {
+  sent; // Amazon took it
+  rejected : text; // certainly not sent, and it never will be
+  unknown : text; // it may have been sent, and nobody will find out soon
+  sending : int; // under way or in doubt: ask again. The number means nothing
+  later : record { reason : text }; // certainly not sent: ask again later
+};
+
+type Settings = record {
+  region : text;
+  configuration_set : text;
+  // How many recipients a customer may write to in 24 hours: base, and
+  // per_person for each person, but never more than most. The first three
+  // numbers hold in the first first_days days.
+  first_days : nat64;
+  first_base : nat64;
+  first_per_person : nat64;
+  first_most : nat64;
+  base : nat64;
+  per_person : nat64;
+  most : nat64;
+  // All customers together: this number, or this share of Amazon's own limit
+  total_per_day : nat64;
+  total_percent : nat64;
+  doubt_minutes : nat64; // then a mail without a clear answer is unknown
+  key_days : nat64; // then the key is due for a new one
+};
+
+type Key = record {
+  access_key_id : text;
+  added_ns : nat64;
+  used : bool; // it signs the requests
+  due : bool; // it is time for a new one
+};
+
+type Status = record {
+  version : text;
+  stopped : text; // why a controller stopped all sending, or empty
+  waiting : text; // why sending waits by itself, or empty
+  // Amazon's last strange refusal, until a mail goes out again: a wrong
+  // configuration set, or a right that our key does not have
+  trouble : text;
+  keys : vec Key;
+  sandbox : opt bool; // null until Amazon was asked
+  review : text; // HEALTHY, PROBATION or SHUTDOWN, as Amazon says
+  asked_ns : nat64; // when Amazon was asked for these two and its limit
+  recipients_today : nat64; // of all customers, in the last 24 hours
+  limit_today : nat64;
+  in_doubt : nat64; // mails without a clear answer in the last 7 days
+  cycles : nat;
+  memory_bytes : nat64;
+};
+
+type Customer = record {
+  canister : principal;
+  since_ns : nat64;
+  trusted : bool; // no first period
+  per_day : nat64; // a limit of its own, or 0
+  people : nat64;
+  stopped : text; // why it may not send, or empty
+  recipients_today : nat64;
+  limit_today : nat64;
+};
+
+type Mail = record {
+  id : nat64; // the number that Amazon's reports name
+  canister : principal;
+  outbox_id : text;
+  created_ns : nat64;
+  size : nat64;
+  recipients : nat64;
+  state : text; // open, sent, rejected, or later: one try in vain
+};
+
+type Page = record { before : opt nat64; limit : nat64 }; // newest first, up to 100
+
+service : () -> {
+  "relaySend" : (RelayRequest) -> (RelayStatus);
+
+  // Takes a key to Amazon and tries it with a question that sends nothing. A
+  // key that works is used from then on. Replies what happened. No method ever
+  // gives the secret back.
+  "set_key" : (record { access_key_id : text; secret_access_key : text }) -> (text);
+  "test_key" : (text) -> (text); // the same once more, for a key that is here
+  "remove_key" : (text) -> ();
+  "set_settings" : (Settings) -> (); // in place of all present ones
+  // Adds a mail server by hand, or changes these two. per_day 0: the limit
+  // follows the settings.
+  "set_customer" : (principal, record { trusted : bool; per_day : nat64 }) -> ();
+  "remove_customer" : (principal) -> ();
+  // Emergency stop, of one mail server or, with null, of all. The people whose
+  // mail waits see the reason for one. Mail under way is not called back.
+  "stop_sending" : (opt principal, text) -> ();
+  "allow_sending" : (opt principal) -> ();
+
+  "get_settings" : () -> (Settings) query;
+  "status" : () -> (Status) query;
+  "customers" : () -> (vec Customer) query;
+  "mails" : (Page) -> (vec Mail) query;
+  "log" : (Page) -> (vec record { id : nat64; at_ns : nat64; what : text }) query;
+}

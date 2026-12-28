@@ -1,0 +1,82 @@
+#include "settings.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+#include "database.h"
+
+namespace settings {
+
+namespace {
+
+const uint64_t k_most = 1'000'000;
+// In nanoseconds, a hundred years still fit into 64 bits
+const uint64_t k_most_days = 36'500;
+
+bool all_of(const std::string &text, const char *extra) {
+  return std::all_of(text.begin(), text.end(), [&](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') ||
+           std::string(extra).find(c) != std::string::npos;
+  });
+}
+
+} // namespace
+
+std::vector<std::pair<const char *, std::string *>> texts(Settings &s) {
+  return {{"region", &s.region}, {"configuration_set", &s.configuration_set}};
+}
+
+std::vector<std::pair<const char *, uint64_t *>> numbers(Settings &s) {
+  return {{"first_days", &s.first_days},
+          {"first_base", &s.first_base},
+          {"first_per_person", &s.first_per_person},
+          {"first_most", &s.first_most},
+          {"base", &s.base},
+          {"per_person", &s.per_person},
+          {"most", &s.most},
+          {"total_per_day", &s.total_per_day},
+          {"total_percent", &s.total_percent},
+          {"doubt_minutes", &s.doubt_minutes},
+          {"key_days", &s.key_days}};
+}
+
+Settings get() {
+  Settings s;
+  database::Query query("SELECT name, value FROM vals WHERE name LIKE 'set.%'");
+  while (query.next()) {
+    const std::string name = query.text(0).substr(4);
+    for (const auto &[key, value] : texts(s)) {
+      if (name == key) *value = query.text(1);
+    }
+    for (const auto &[key, value] : numbers(s)) {
+      if (name == key)
+        *value = std::strtoull(query.text(1).c_str(), nullptr, 10);
+    }
+  }
+  return s;
+}
+
+std::string set(Settings s) {
+  // The region becomes a part of the address that gets every mail
+  if (s.region.empty() || s.region.size() > 32 || !all_of(s.region, "-") ||
+      s.region.front() == '-')
+    return "the region is no name of an Amazon region";
+  if (s.configuration_set.size() > 64 || !all_of(s.configuration_set, "-_"))
+    return "the configuration set has a wrong name";
+  for (const auto &[key, value] : numbers(s)) {
+    if (*value > k_most) return std::string(key) + " is more than 1000000";
+  }
+  if (s.first_days > k_most_days || s.key_days > k_most_days)
+    return "first_days or key_days is more than 36500";
+  if (s.total_percent > 100) return "total_percent is more than 100";
+  if (s.doubt_minutes < 10 || s.doubt_minutes > 1440)
+    return "doubt_minutes is not from 10 to 1440";
+  for (const auto &[key, value] : texts(s))
+    database::set_text(std::string("set.") + key, *value);
+  for (const auto &[key, value] : numbers(s))
+    database::set_text(std::string("set.") + key, std::to_string(*value));
+  return "";
+}
+
+} // namespace settings
