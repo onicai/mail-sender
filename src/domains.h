@@ -36,6 +36,11 @@ struct Report {
 // Whether a mail from the domain may go out now
 bool ready(const std::string &name, const std::string &canister);
 
+// After a change of where the domains are set up: each is looked at soon, and
+// nothing goes out for it before. In another place at Amazon each needs new
+// records.
+void look_again(bool other_place);
+
 // One round of what is due: looks at domains, and removes what nobody uses.
 // Nothing when a round is running.
 IC_Async work();

@@ -35,11 +35,22 @@ const int64_t k_hour_ns = 3600 * database::k_second_ns;
 // more days.
 const int64_t k_check_ns = database::k_day_ns;
 const int64_t k_patience_ns = 3 * database::k_day_ns;
-const uint32_t k_wait_seconds = 60;
+// A mail waits for it, and "later" has to come within a minute
+const uint32_t k_wait_seconds = 20;
 
 // Whom the manager does not know, and until when we don't ask again
 std::map<std::string, int64_t> g_strangers;
 const size_t k_most_strangers = 1000;
+
+// After a question without an answer
+int64_t g_silent_until = 0;
+const int64_t k_silence_ns = 300 * database::k_second_ns;
+
+Admitted without_manager(const std::optional<Customer> &c) {
+  return c && database::now() - c->checked_ns < k_patience_ns
+             ? Admitted::Yes
+             : Admitted::Unclear;
+}
 
 // Null without an answer
 IC_Task<std::optional<bool>> manager_knows(std::string manager,
@@ -76,16 +87,19 @@ IC_Task<Admitted> admit(std::string canister) {
   if (c && database::now() - c->checked_ns < k_check_ns)
     co_return Admitted::Yes;
   const auto stranger = g_strangers.find(canister);
-  if (!c && stranger != g_strangers.end() && database::now() < stranger->second)
+  if ((!c || c->checked_ns == 0) && stranger != g_strangers.end() &&
+      database::now() < stranger->second)
     co_return Admitted::No;
+  // It gave no answer a moment ago: nobody waits for it again
+  if (database::now() < g_silent_until) co_return without_manager(c);
 
   const std::optional<bool> known = co_await manager_knows(manager, canister);
   c = find(canister); // a controller or a second call can have changed it
   if (c && c->by_hand) co_return Admitted::Yes;
   const int64_t now = database::now();
   if (!known) {
-    if (c && now - c->checked_ns < k_patience_ns) co_return Admitted::Yes;
-    co_return Admitted::Unclear;
+    g_silent_until = now + k_silence_ns;
+    co_return without_manager(c);
   }
   if (*known) {
     if (!c) database::log(canister + " is new, by the manager");
@@ -96,9 +110,11 @@ IC_Task<Admitted> admit(std::string canister) {
                   canister, now);
     co_return Admitted::Yes;
   }
-  if (c) {
-    remove(canister);
-    database::log(canister + " was removed: the manager does not have it");
+  // It stays here, so that a stop holds when the manager has it again
+  if (c && c->checked_ns != 0) {
+    database::run("UPDATE customers SET checked_ns = 0 WHERE canister = ?",
+                  canister);
+    database::log(canister + " may not send: the manager does not have it");
   }
   if (g_strangers.size() >= k_most_strangers) g_strangers.clear();
   g_strangers[canister] = now + k_hour_ns;
@@ -126,7 +142,8 @@ void put(const std::string &canister, bool trusted, uint64_t per_day) {
   database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
                 "by_hand, checked_ns) VALUES(?, ?, ?, ?, 1, 0) "
                 "ON CONFLICT(canister) DO UPDATE SET trusted = "
-                "excluded.trusted, per_day = excluded.per_day",
+                "excluded.trusted, per_day = excluded.per_day, by_hand = "
+                "by_hand OR checked_ns = 0",
                 canister, database::now(), trusted, per_day);
   g_strangers.erase(canister);
 }

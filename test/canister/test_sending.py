@@ -36,6 +36,14 @@ def canister(server: FakeAmazon, network: str, identity: str, principal: str) ->
     call(
         "set_customer", f'(principal "{me}", record {{ trusted = true; per_day = 0 }})'
     )
+    settings = call("get_settings")
+    for name, value in [
+        ("account", "123456789012"),
+        ("configuration_set", "customers"),
+    ]:
+        assert f'{name} = ""' in settings
+        settings = settings.replace(f'{name} = ""', f'{name} = "{value}"')
+    call("set_settings", settings)
     call("dev_domain", f'(principal "{me}", "{DOMAIN}", "ready")')
     hand_in = (
         f'(record {{ access_key_id = "{KEY_ID}"; secret_access_key = "{SECRET}" }})'
@@ -111,10 +119,6 @@ def test__two_calls_at_once_send_one_mail(server: FakeAmazon) -> None:
 
 def test__a_domain_becomes_ready(server: FakeAmazon, principal: str) -> None:
     domain = "shop.example"
-    settings = call("get_settings")
-    empty = 'account = ""'
-    assert empty in settings
-    call("set_settings", settings.replace(empty, 'account = "123456789012"'))
     server.mail_server = principal.strip()
     assert "later" in call("relaySend", mail(domain=domain))
     argument = f'(record {{ domain = "{domain}" }})'

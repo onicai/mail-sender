@@ -9,6 +9,7 @@
 #include "domains.h"
 #include "ic_api.h"
 #include "outcall.h"
+#include "ses.h"
 
 namespace {
 void require_controller(IC_API &ic_api) {
@@ -40,9 +41,10 @@ void dev_domain() {
   const int64_t now = database::now();
   // With no look before a year has gone by
   database::run("INSERT OR REPLACE INTO domains(name, canister, state, "
-                "proved_ns, alive_ns, next_ns) VALUES(?, ?, ?, ?, ?, ?)",
+                "proved_ns, alive_ns, next_ns, placed) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?)",
                 name, canister, state, now + 365 * database::k_day_ns, now,
-                now + 365 * database::k_day_ns);
+                now + 365 * database::k_day_ns, ses::where());
   ic_api.to_wire();
 }
 

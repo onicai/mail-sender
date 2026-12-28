@@ -34,7 +34,7 @@ CREATE TABLE customers(
   people INTEGER NOT NULL DEFAULT 0, -- as its last mail said
   stopped TEXT NOT NULL DEFAULT '',  -- why, or empty
   by_hand INTEGER NOT NULL,  -- 0: the manager says that it is one of ours
-  checked_ns INTEGER NOT NULL -- when the manager last said so
+  checked_ns INTEGER NOT NULL -- when the manager last said so, 0: no longer
 ) WITHOUT ROWID;
 
 -- Who wants to send for which domain. More than one can want a domain, but only
@@ -46,7 +46,7 @@ CREATE TABLE domains(
   problem TEXT NOT NULL DEFAULT '',
   proved_ns INTEGER NOT NULL DEFAULT 0,  -- when the domain last named it
   records_ns INTEGER NOT NULL DEFAULT 0, -- when the DKIM records were there
-  placed TEXT NOT NULL DEFAULT '', -- not empty: it may send at Amazon
+  placed TEXT NOT NULL DEFAULT '', -- the ses::where() where it may send
   alive_ns INTEGER NOT NULL DEFAULT 0,  -- when it was last ready or asked for
   asked_ns INTEGER NOT NULL DEFAULT 0,  -- when a look was last asked for
   looked_ns INTEGER NOT NULL DEFAULT 0,
@@ -63,6 +63,13 @@ CREATE TABLE places(
   zone TEXT NOT NULL DEFAULT '',
   found TEXT NOT NULL DEFAULT '', -- a 0 or 1 for each record
   retry_ns INTEGER NOT NULL DEFAULT 0 -- when to try to delete it again
+) WITHOUT ROWID;
+-- Which tenants may send as which domain: Amazon deletes no domain before that
+-- has ended
+CREATE TABLE uses(
+  name TEXT NOT NULL,
+  canister TEXT NOT NULL,
+  PRIMARY KEY(name, canister)
 ) WITHOUT ROWID;
 CREATE TABLE tenants(
   canister TEXT PRIMARY KEY,

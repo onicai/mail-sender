@@ -70,6 +70,7 @@ CandidTypeRecord customer_value(const Customer &c, uint64_t used,
   r.append("canister", CandidTypePrincipal{c.canister});
   r.append("since_ns", nat(c.since_ns));
   r.append("by_hand", CandidTypeBool{c.by_hand});
+  r.append("dropped", CandidTypeBool{!c.by_hand && c.checked_ns == 0});
   r.append("trusted", CandidTypeBool{c.trusted});
   r.append("per_day", CandidTypeNat64{c.per_day});
   r.append("people", CandidTypeNat64{c.people});
@@ -223,8 +224,12 @@ void set_settings() {
   require_controller(ic_api);
   Settings s;
   ic_api.from_wire(settings_reader(s));
-  const bool other_region = s.region != settings::get().region;
+  const Settings before = settings::get();
+  const bool other_region = s.region != before.region;
   refuse(settings::set(s));
+  if (other_region || s.account != before.account ||
+      s.configuration_set != before.configuration_set)
+    domains::look_again(other_region || s.account != before.account);
   if (other_region) {
     // What Amazon allows us is another number there: no mail before it is asked
     database::set_number("account.quota", 0);

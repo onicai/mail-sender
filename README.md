@@ -13,7 +13,7 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 
 A mail server may send for a domain when all of these hold. The canister looks when the mail server asks, and each day.
 
-1. **It is a customer:** a controller added it with `set_customer`, or the manager says that it is one of our deployments.
+1. **It is a customer:** a controller added it with `set_customer`, or the manager says that it is one of our deployments. One that the manager gives up may not send, but stays in the list: a stop still holds when it comes back.
 2. **The domain names it:** `https://<domain>/.well-known/ic-smtp-canister-id` holds its id. All nodes of the network read the file and must agree. When it names another mail server, sending stops at once; when it can't be read, after 3 days.
 3. **The three DKIM records are there,** and Amazon found them.
 
@@ -61,7 +61,7 @@ Take the wasm of the `reproducible-build` job of `main`'s last run, and compare 
 
 1. Create the canister on the confidential subnet, with only our controllers, and leave the visibility of its log, status and snapshots at "controllers".
 2. Install the wasm. It takes no argument. Nothing can be sent yet.
-3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there.
+3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records.
 4. Hand in the key: `scripts/hand-in-key.sh <canister id> <identity>`. It asks for the key at the keyboard, so that the secret is in no file, no command line and no history.
 5. Look at `status`.
 

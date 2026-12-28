@@ -80,8 +80,10 @@ struct World {
   std::map<std::pair<std::string, uint16_t>, std::vector<std::string>> records;
   bool dns_answers = true;
   bool amazon_answers = true;
-  bool paused = false; // Amazon takes no mail
+  bool paused = false;      // Amazon takes no mail
+  bool cannot_look = false; // Amazon's own trouble with the DNS
   std::set<std::string> identities, tenants, verified, paused_tenants;
+  std::set<std::pair<std::string, std::string>> uses; // tenant and domain
   std::vector<std::string> asked; // "POST /v2/... {...}", and the urls
 
   void dkim(const std::string &name) {
@@ -151,8 +153,19 @@ IC_HttpOutcallResponse amazon(const std::string &method,
       return error(400, "AlreadyExistsException");
     return says(200, bytes("{}"));
   }
+  const std::string resource = field("ResourceArn");
+  const size_t slash = resource.find(":identity/");
+  if (path == "/v2/email/tenants/resources/delete") {
+    g_world.uses.erase({field("TenantName"), resource.substr(slash + 10)});
+    return says(200, bytes("{}"));
+  }
+  if (path == "/v2/email/tenants/resources" && slash != std::string::npos)
+    g_world.uses.insert({field("TenantName"), resource.substr(slash + 10)});
   if (path == "/v2/email/tenants/delete") {
     g_world.tenants.erase(field("TenantName"));
+    std::erase_if(g_world.uses, [&](const auto &use) {
+      return use.first == field("TenantName");
+    });
     return says(200, bytes("{}"));
   }
   if (path.rfind(identities + "/", 0) == 0) {
@@ -160,14 +173,20 @@ IC_HttpOutcallResponse amazon(const std::string &method,
     name = name.substr(0, name.find('/'));
     if (!g_world.identities.contains(name))
       return error(404, "NotFoundException");
-    if (method == "DELETE") g_world.identities.erase(name);
+    if (method == "DELETE") {
+      for (const auto &use : g_world.uses)
+        if (use.second == name) return error(400, "BadRequestException");
+      g_world.identities.erase(name);
+    }
     if (method != "GET") return says(200, bytes("{}"));
-    const bool ok = g_world.verified.contains(name);
+    const bool ok = g_world.verified.contains(name) && !g_world.cannot_look;
     return says(200,
                 bytes(std::string(R"({"VerifiedForSendingStatus":)") +
                       (ok ? "true" : "false") +
                       R"(,"DkimAttributes":{"Status":")" +
-                      (ok ? "SUCCESS" : "PENDING") +
+                      (ok                    ? "SUCCESS"
+                       : g_world.cannot_look ? "TEMPORARY_FAILURE"
+                                             : "PENDING") +
                       R"(","Tokens":["tokenone","tokentwo","tokenthree"]}})"));
   }
   return says(200, bytes("{}")); // what a tenant may use
@@ -322,9 +341,11 @@ void test_the_way_to_ready() {
   }
   g_world.verified.insert(NAME);
   {
-    const std::string test = "without our account's number nothing is ready";
+    const std::string test = "without our account and its set nothing is ready";
     is(test, look(test), "preparing");
     set(test, "account", "123456789012");
+    is(test, look(test), "preparing");
+    set(test, "configuration_set", "customers");
   }
   {
     const std::string test = "with everything the domain is ready";
@@ -339,6 +360,15 @@ void test_the_way_to_ready() {
     expect(test, send(test), "variant { sent }");
     check(test, g_world.times("\"TenantName\":\"" + FIRST + "\"") >= 3,
           "not as this customer");
+  }
+  for (const std::string other : {"others", "customers"}) {
+    const std::string test = "with another configuration set";
+    set(test, "configuration_set", other);
+    expect(test, send(test), "not ready");
+    CALL(test, dev_work, "()");
+    expect(test, send(test), "variant { sent }");
+    check(test, g_world.times("configuration-set/" + other) >= 1,
+          "the customer may not use it");
   }
 }
 
@@ -362,6 +392,20 @@ void test_somebody_elses() {
     g_world.files[NAME] = FIRST;
     is(test, look(test, FIRST), "ready");
     expect(test, send(test, SECOND), "not ready");
+  }
+  {
+    const std::string test = "the old mail server does not come back by itself";
+    g_world.files[NAME] = SECOND;
+    g_world.verified.clear();
+    is(test, look(test, SECOND), "records");
+    g_world.verified.insert(NAME);
+    g_world.files[NAME] = FIRST;
+    is(test, look(test, FIRST), "ready");
+    g_world.files[NAME] = "";
+    is(test, look(test, SECOND), "website");
+    expect(test, send(test, SECOND), "not ready");
+    is(test, ask(test, FIRST), "ready");
+    g_world.files[NAME] = FIRST;
   }
 }
 
@@ -410,6 +454,22 @@ void test_daily_look() {
     is(test, look(test), "ready");
   }
   {
+    const std::string test = "Amazon could not look: it goes on";
+    g_world.cannot_look = true;
+    next_day(test);
+    expect(test, send(test), "variant { sent }");
+    g_world.cannot_look = false;
+    is(test, look(test), "ready");
+  }
+  {
+    const std::string test = "Amazon lost the domain: it is made again";
+    g_world.identities.erase(NAME);
+    next_day(test);
+    expect(test, send(test), "not ready");
+    is(test, look(test), "ready");
+    check(test, g_world.identities.contains(NAME), "it is not there");
+  }
+  {
     const std::string test = "nobody answers: it goes on for a while";
     g_world.dns_answers = g_world.amazon_answers = false;
     next_day(test);
@@ -456,6 +516,8 @@ void test_daily_look() {
 
 void test_too_many() {
   const std::string test = "five domains for a customer, and five new a day";
+  // This one was the customer's already: it is not the one that goes
+  g_world.files["n1.example"] = SECOND;
   for (int i = 1; i <= 8; ++i)
     look(test, SECOND, "n" + std::to_string(i) + ".example");
   const long made = std::count_if(
@@ -464,6 +526,7 @@ void test_too_many() {
   check(test, made <= 5, std::to_string(made) + " places at Amazon");
   const std::string has = native::call(test, domains_list, "domains",
                                        "(principal \"" + SECOND + "\")");
+  expect(test, has, "n1.example");
   long names = 0;
   for (size_t at = has.find(" name = "); at != std::string::npos;
        at = has.find(" name = ", at + 1))
@@ -544,6 +607,7 @@ void test_the_manager(MockIC &mock_ic) {
   }
   {
     const std::string test = "a second call while the manager is asked";
+    later(test, 301); // it is not asked again before
     const std::string args = native::encoded(
         test, "relaySend",
         "(record { outboxId = \"80001\"; fromUsername = \"alice\"; to = vec { "
@@ -557,6 +621,20 @@ void test_the_manager(MockIC &mock_ic) {
     const auto first = mock_ic.start_call(test, relaySend, args, who);
     const auto second = mock_ic.start_call(test, relaySend, args, who);
     expect(test, said(second), "sending");
+    // Each holds a mail: not more than 50 of those that nobody knows yet
+    std::vector<MockIC::CallHandle> more;
+    for (int i = 0; i < 50; ++i) {
+      std::string mail = "(record { outboxId = \"" +
+                         std::to_string(81'000 + i) +
+                         "\"; fromUsername = \"alice\"; to = vec { "
+                         "\"bob@there.example\" }; cc = vec {}; bcc = vec {}; "
+                         "subject = \"s\"; htmlBody = \"h\"; attachments = "
+                         "vec {}; domain = opt \"" +
+                         NAME + "\"; people = null })";
+      more.push_back(mock_ic.start_call(
+          test, relaySend, native::encoded(test, "relaySend", mail), who));
+    }
+    expect(test, said(more.back()), "later");
     mock_ic.drain();
     expect(test, said(first), "not clear yet");
     const auto third = mock_ic.start_call(test, relaySend, args, who);
@@ -566,6 +644,7 @@ void test_the_manager(MockIC &mock_ic) {
   }
   {
     const std::string test = "the manager knows it";
+    later(test, 301);
     manager_says(mock_ic, who, false);
     is(test, ask(test, who), "preparing");
     expect(test, native::call(test, customers_list, "customers", "()"),
@@ -583,10 +662,20 @@ void test_the_manager(MockIC &mock_ic) {
   }
   {
     const std::string test = "the manager gave it up";
+    later(test, 301);
     manager_says(mock_ic, who, true);
     expect(test, send(test, who), "rejected");
     // One that was added by hand stays
     is(test, ask(test, FIRST), "ready");
+    expect(test, native::call(test, customers_list, "customers", "()"),
+           "dropped = true");
+  }
+  {
+    const std::string test = "the manager has it again: a stop still holds";
+    CALL(test, stop_sending, "(opt principal \"" + who + "\", \"held\")");
+    later(test, 3700);
+    manager_says(mock_ic, who, false);
+    expect(test, send(test, who), "paused for this mail server: held");
   }
   set("no manager", "manager", "");
 }
@@ -652,7 +741,8 @@ void test_domains(MockIC &mock_ic) {
   later(test, 300 * k_day);
   customer(test, FIRST);
   customer(test, SECOND);
-  set(test, "configuration_set", "customers");
+  set(test, "account", "");
+  set(test, "configuration_set", "");
   test_the_way_to_ready();
   test_somebody_elses();
   test_daily_look();

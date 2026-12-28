@@ -79,14 +79,28 @@ IC_Task<std::optional<Identity>> read(std::string domain, bool all_nodes) {
   request.all_nodes = all_nodes;
   const aws::Answer answer = co_await aws::call(std::move(request));
   if (answer.kind != aws::Answer::Kind::Answered) co_return std::nullopt;
-  if (answer.status == 404) co_return Identity{};
+  if (answer.status == 404) {
+    Identity none;
+    none.gone = true;
+    co_return none;
+  }
   if (answer.status != 200) co_return std::nullopt;
   const std::optional<json::Value> body = json::parse(answer.body);
   if (!body) co_return std::nullopt;
+  // Amazon could not look, which says nothing about the records
+  if (!all_nodes &&
+      (*body)["DkimAttributes"]["Status"].text == "TEMPORARY_FAILURE")
+    co_return std::nullopt;
   co_return identity(*body);
 }
 
 } // namespace
+
+std::string where() {
+  const Settings s = settings::get();
+  if (s.account.empty() || s.configuration_set.empty()) return "";
+  return s.region + " " + s.account + " " + s.configuration_set;
+}
 
 IC_Task<std::string> make_identity(std::string domain) {
   const std::string made =
@@ -137,9 +151,18 @@ IC_Task<std::optional<bool>> tenant_paused(std::string name) {
 
 IC_Task<std::string> let_send(std::string tenant, std::string domain) {
   const std::string problem = co_await let_use(tenant, "identity/" + domain);
-  const std::string set = settings::get().configuration_set;
-  if (!problem.empty() || set.empty()) co_return problem;
-  co_return co_await let_use(tenant, "configuration-set/" + set);
+  if (!problem.empty()) co_return problem;
+  // Amazon takes a tenant's mail only with a set that the tenant may use
+  co_return co_await let_use(tenant, "configuration-set/" +
+                                         settings::get().configuration_set);
+}
+
+IC_Task<std::string> let_send_no_more(std::string tenant, std::string domain) {
+  co_return co_await done(
+      "POST", "/v2/email/tenants/resources/delete",
+      "{\"TenantName\":" + json::quote(tenant) +
+          ",\"ResourceArn\":" + json::quote(arn("identity/" + domain)) + "}",
+      "NotFoundException");
 }
 
 IC_Task<std::optional<Identity>> read_tokens(std::string domain) {

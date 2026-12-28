@@ -66,7 +66,7 @@ struct Domain {
   std::string problem;
   int64_t proved_ns{0};  // when the file last named this mail server
   int64_t records_ns{0}; // when the DKIM records were last there
-  std::string placed;    // the configuration set, once it may send at Amazon
+  std::string placed;    // the ses::where() where it may send
 };
 
 // The place of a domain at Amazon, whoever sends for it
@@ -170,16 +170,28 @@ IC_Task<std::string> make_place(std::string name, std::string canister) {
   }
   const std::string trouble =
       "The mail provider did not take the domain yet. We try again.";
+  const std::string region = settings::get().region;
+  const std::string account = settings::get().account;
   const std::string made = co_await ses::make_identity(name);
   if (!made.empty()) {
     database::log("no place at Amazon for " + name + ": " + made);
     co_return trouble;
   }
   const std::optional<ses::Identity> identity = co_await ses::read_tokens(name);
-  if (!identity) co_return trouble;
+  if (!identity || settings::get().region != region ||
+      settings::get().account != account)
+    co_return trouble;
   database::run("UPDATE places SET tokens = ?, zone = ? WHERE name = ?",
                 joined(identity->tokens), identity->zone, name);
   co_return "";
+}
+
+// So that it is made again
+void forget_place(const std::string &name) {
+  database::run("UPDATE places SET tokens = '', zone = '', found = '' WHERE "
+                "name = ?",
+                name);
+  database::run("UPDATE domains SET placed = '' WHERE name = ?", name);
 }
 
 void save(const Domain &d, int64_t next_ns) {
@@ -239,16 +251,22 @@ IC_Task<void> look(std::string name, std::string canister) {
     if (identity && !identity->verified) d->records_ns = 0;
     else if (identity && there) d->records_ns = now();
     if (!identity) trouble = "The mail provider gave no answer. We try again.";
+    if (identity && identity->gone) {
+      forget_place(name);
+      d->placed = "";
+      trouble = "The mail provider lost the domain. We set it up again.";
+    }
   }
 
-  const std::string set = settings::get().configuration_set;
-  const std::string placed = "set:" + set;
-  if (ours && verified && d->placed != placed) {
-    if (settings::get().account.empty()) {
+  const std::string placed = ses::where();
+  if (ours && verified && (placed.empty() || d->placed != placed)) {
+    if (placed.empty()) {
       trouble = "Sending is not set up yet at our side.";
     } else {
       database::run("INSERT OR IGNORE INTO tenants(canister) VALUES(?)",
                     canister);
+      database::run("INSERT OR IGNORE INTO uses(name, canister) VALUES(?, ?)",
+                    name, canister);
       std::string problem = co_await ses::make_tenant(canister);
       if (problem.empty()) problem = co_await ses::let_send(canister, name);
       if (problem.empty()) {
@@ -266,9 +284,11 @@ IC_Task<void> look(std::string name, std::string canister) {
     d->proved_ns = now();
     // At once: only one mail server gets the domain's mail
     database::run(
-        "UPDATE domains SET proved_ns = 0, state = 'website', problem "
-        "= 'The domain names another mail server now.' "
-        "WHERE name = ? AND canister <> ? AND state = 'ready'",
+        "UPDATE domains SET proved_ns = 0, "
+        "problem = CASE state WHEN 'ready' THEN "
+        "'The domain names another mail server now.' ELSE problem END, "
+        "state = CASE state WHEN 'ready' THEN 'website' ELSE state END "
+        "WHERE name = ? AND canister <> ?",
         name, canister);
   } else if (named.answered && !named.canister.empty()) {
     d->proved_ns = 0;
@@ -294,14 +314,36 @@ IC_Task<void> look(std::string name, std::string canister) {
                      ? "The records are there. The mail provider still checks "
                        "them, which can take some hours."
                      : "";
-  } else if (d->placed != placed) {
+  } else if (placed.empty() || d->placed != placed) {
     d->state = "preparing";
     d->problem = trouble;
   } else {
     d->state = "ready";
   }
-  const bool unclear = !trouble.empty() || !named.answered;
+  const bool unclear =
+      !trouble.empty() || !named.answered || placed != ses::where();
   save(*d, now() + (unclear ? k_again_ns : k_day_ns));
+}
+
+// Ends what let_send began, for every tenant. Replies what went wrong, or empty.
+IC_Task<std::string> end_uses(std::string name) {
+  std::vector<std::string> tenants;
+  {
+    Query query("SELECT canister FROM uses WHERE name = ?", name);
+    while (query.next())
+      tenants.push_back(query.text(0));
+  }
+  for (const std::string &tenant : tenants) {
+    const std::string problem = co_await ses::let_send_no_more(tenant, name);
+    if (!problem.empty()) co_return problem;
+    database::run("DELETE FROM uses WHERE name = ? AND canister = ?", name,
+                  tenant);
+    // One that came back meanwhile
+    database::run("UPDATE domains SET placed = '', next_ns = 0 WHERE name = ? "
+                  "AND canister = ?",
+                  name, tenant);
+  }
+  co_return "";
 }
 
 // Removes one place or tenant that no domain needs any more
@@ -318,7 +360,8 @@ IC_Task<void> clean_up() {
   if (!name.empty()) {
     database::run("UPDATE places SET retry_ns = ? WHERE name = ?",
                   now() + k_day_ns, name);
-    const std::string problem = co_await ses::delete_identity(name);
+    std::string problem = co_await end_uses(name);
+    if (problem.empty()) problem = co_await ses::delete_identity(name);
     database::log(problem.empty()
                       ? "the place of " + name + " at Amazon is gone"
                       : "Amazon did not delete " + name + ": " + problem);
@@ -343,6 +386,7 @@ IC_Task<void> clean_up() {
   const std::string problem = co_await ses::delete_tenant(tenant);
   if (!problem.empty()) co_return;
   database::run("DELETE FROM tenants WHERE canister = ?", tenant);
+  database::run("DELETE FROM uses WHERE canister = ?", tenant);
   // One that came back meanwhile starts from the beginning
   database::run("UPDATE domains SET placed = '', next_ns = 0 WHERE canister = "
                 "?",
@@ -380,9 +424,10 @@ std::string want(const std::string &name, const std::string &canister) {
   if (!find(name, canister)) {
     if (database::number("SELECT COUNT(*) FROM domains WHERE canister = ?",
                          canister) >= k_most_domains &&
+        // Never one that worked, and has only a problem now
         database::run("DELETE FROM domains WHERE canister = ?1 AND name = "
-                      "(SELECT name FROM domains WHERE canister = ?1 AND state "
-                      "<> 'ready' ORDER BY alive_ns LIMIT 1)",
+                      "(SELECT name FROM domains WHERE canister = ?1 AND "
+                      "proved_ns = 0 ORDER BY alive_ns LIMIT 1)",
                       canister) == 0)
       return "This mail server sends for too many domains already.";
     database::run("INSERT INTO domains(name, canister, state) "
@@ -465,9 +510,18 @@ bool ready(const std::string &name, const std::string &canister) {
   // The time counts too: nothing goes out for a domain whose daily look did not
   // happen
   return database::number("SELECT COUNT(*) FROM domains WHERE name = ? AND "
-                          "canister = ? AND state = 'ready' AND proved_ns > ?",
-                          name, canister,
-                          now() - k_patience_ns - k_day_ns) != 0;
+                          "canister = ? AND state = 'ready' AND proved_ns > ? "
+                          "AND placed = ? AND placed <> ''",
+                          name, canister, now() - k_patience_ns - k_day_ns,
+                          ses::where()) != 0;
+}
+
+void look_again(bool other_place) {
+  if (other_place) {
+    database::run("UPDATE places SET tokens = '', zone = '', found = ''");
+    database::run("UPDATE domains SET placed = ''");
+  }
+  database::run("UPDATE domains SET next_ns = 0");
 }
 
 void start() {

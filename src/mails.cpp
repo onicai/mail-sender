@@ -78,6 +78,7 @@ public:
 // The mails whose mail server the manager is asked about. They have no row yet,
 // and a second call may not hear "later" while the first one can still send.
 std::set<std::string> g_asking;
+const size_t k_most_asking = 50; // each can hold a few MB
 
 class Asking {
 public:
@@ -380,7 +381,13 @@ IC_Async relay_send_async() {
     reply(ic_api, {"sending", ""});
     co_return;
   }
+  // Each holds its mail while the manager is asked
+  if (g_asking.size() >= k_most_asking && !customers::find(canister)) {
+    reply(ic_api, {"later", k_not_now});
+    co_return;
+  }
   const Asking asking(key);
+  const int64_t began = now();
   const customers::Admitted admitted = co_await customers::admit(canister);
   if (admitted == customers::Admitted::No) {
     reply(ic_api, {"rejected", "This mail server is not one of those that may "
@@ -422,7 +429,6 @@ IC_Async relay_send_async() {
   const UnderWay counted;
 
   if (!gate::closed().empty()) {
-    const int64_t began = now();
     const std::string closed = co_await gate::ask("");
     if (!closed.empty() || now() - began > k_slow_question_ns) {
       reply(ic_api, later(id, k_not_now));
@@ -432,6 +438,11 @@ IC_Async relay_send_async() {
     const std::optional<Customer> customer = customers::find(canister);
     if (!gate::stopped().empty() || !customer || !customer->stopped.empty()) {
       reply(ic_api, later(id, "Sending is paused at the moment."));
+      co_return;
+    }
+    // The domain can name another mail server by now
+    if (!domains::ready(domain, canister)) {
+      reply(ic_api, later(id, k_not_now));
       co_return;
     }
     // Amazon can have named a lower quota. This mail is counted already.
