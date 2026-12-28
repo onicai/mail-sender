@@ -702,6 +702,7 @@ void test_queue_and_account(MockIC &mock_ic) {
     }
     g_amazon.alarms.clear();
     g_amazon.alarm_status = 200;
+    later(test, 3700); // it was refused a moment ago
     for (int i = 0; i < 10; ++i)
       work(test);
     check(test, alarmed("PROBATION"), "it is lost");
