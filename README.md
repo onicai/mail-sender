@@ -65,8 +65,45 @@ The addresses of a bounce or a complaint are kept until the mail server took the
 - Everything goes through a pull request. CI ([cicd.yml](.github/workflows/cicd.yml)) runs all checks and tests.
 - A fix comes with a test that fails without it.
 - `make all-static` formats and lints. `make build-all`, `make test-native` and `make test-canister` build and test; the last one needs `icp network start -d` and a test identity.
-- The tests never call Amazon. `test/canister/fake_amazon.py` stands in, and the only keys are those of Amazon's published examples.
+- The tests never call Amazon. `mock-aws/` stands in, and the only keys are those of Amazon's published examples.
 - The log never has an address, a subject, a part of a mail or a key. `native/test_mails.cpp` and `test/test_secret.py` check it.
+
+## The mock of AWS
+
+`mock-aws/` stands in for SES v2, the queue with SES's reports, DNS over HTTPS and the websites of the customers' domains.
+
+```bash
+make mock-aws MOCK_ARGS="--mail-server <canister id of the mail server>"
+```
+
+- **The page** at `http://localhost:8580/` shows each mail that Amazon would have got, and sets what goes wrong with the next ones: refused, too busy, failed, no answer before or after it took the mail, the request twice; bounces and complaints; reports twice, late or never; the account paused or suspended. Tests set the same with `Mock.change`, and programs with `POST /mock/settings`.
+- **It checks each request** with [botocore](https://github.com/boto/botocore), Amazon's own client: the signature, and every field against Amazon's description of the call. It gives only the rights in `mock-aws/policy.json`, and refuses the unknown domains, file types, sizes and quotas that SES refuses.
+- **SES's test addresses** work as at Amazon: `bounce@`, `complaint@`, `ooto@`, `suppressionlist@` and `success@simulator.amazonses.com`.
+
+**The installed canister can't talk to a mock.** Amazon's address is fixed in the code, and no setting changes it. Only a test build can be led elsewhere, with `dev_server`, which is not compiled into the normal build. `test/test_wasm_exports.py` checks on CI that the normal wasm has no such method and doesn't name one.
+
+**What the mock can't show:**
+
+- the exact errors of Amazon where its documentation doesn't name them: a tenant without its domain, and the order in which SES checks things;
+- how the network reaches Amazon's servers, and how long they take;
+- whether other mail providers accept the mail, the DKIM signature on it, and real bounces;
+- Amazon's own judgement: the way out of the sandbox, reviews and pauses;
+- what a report's real delay and order are, and the settings of the queue at Amazon.
+
+## Smoke test
+
+A real mail server ([email-canister](https://github.com/onicai/email-canister)) and its webmail send through this canister to the mock, all on a local network. Put three files from CI's runs in one folder:
+
+- `mail-sender-test.wasm`, from this repository's artifact `mail-sender-test` (kept for 14 days);
+- `webmail.wasm` and the mail server, from email-canister. Its artifact `build`, on `main`, has the real mail server, `email-canister.wasm`. After a "later" it waits 10 minutes or more, so `make smoke-check` takes about half an hour with it. It also looks up `shop.example` on the internet, but changes nothing there. Its artifact `email-canister-test-wasms` (kept for 3 days) has `email-canister-test.wasm`, which waits seconds.
+
+```bash
+make smoke WASMS=<folder>
+```
+
+It says what to open: you sign in to the webmail, write mails, and see them arrive on the mock's page. `make smoke-check WASMS=<folder>` does the same by itself: a mail arrives, one bounces, one waits while Amazon is busy and then goes once, and one without an answer is not sent again.
+
+A mail that Amazon got no chance to answer stays in doubt and is never sent again by our code. So with the mock down, the first mail shows "sending", and only those after it wait and leave later.
 
 ## Installing
 

@@ -2,6 +2,11 @@ name: cicd
 
 on:
   workflow_dispatch:
+    inputs:
+      email_canister_run:
+        description: "Smoke test with the test wasms of this run of onicai/email-canister, at most 3 days old"
+        required: false
+        type: string
   pull_request:
   push:
     branches: [main]
@@ -85,6 +90,24 @@ jobs:
         run: |
           make test-canister
           cat "$GITHUB_STEP_SUMMARY" # what a mail costs, also in the log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: mail-sender-test
+          path: build/mail-sender-test.wasm
+          retention-days: 14
+      # Its artifact is email-canister-test-wasms
+      - name: smoke test
+        if: inputs.email_canister_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.email_canister_run }}
+        run: |
+          icp network stop
+          gh run download "$RUN" --repo onicai/email-canister --name email-canister-test-wasms --dir build/smoke-wasms
+          # They come in the folder build/
+          cp build/mail-sender-test.wasm build/smoke-wasms/build/
+          make smoke-check WASMS=build/smoke-wasms/build
 
   # The wasm to install, from main only: it builds the whole toolchain image
   reproducible-build:

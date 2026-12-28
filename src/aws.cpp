@@ -18,9 +18,6 @@ namespace {
 // The addresses that also answer over IPv6, where the network's first try
 // normally works
 std::string server(const std::string &service, const std::string &region) {
-#ifdef MAIL_SENDER_TEST_HOOKS
-  if (!outcall::test_server().empty()) return outcall::test_server();
-#endif
   return "https://" + std::string(service == "ses" ? "email" : service) + "." +
          region + ".api.aws";
 }

@@ -11,7 +11,6 @@ Answerer g_answerer;
 } // namespace
 
 void set_test_server(const std::string &url) { g_test_server = url; }
-std::string test_server() { return g_test_server; }
 void set_answerer(Answerer answerer) { g_answerer = std::move(answerer); }
 #endif
 

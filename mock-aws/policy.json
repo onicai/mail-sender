@@ -1,0 +1,56 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Account",
+      "Effect": "Allow",
+      "Action": "ses:GetAccount",
+      "Resource": "*"
+    },
+    {
+      "Sid": "Send",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": [
+        "arn:aws:ses:<REGION>:<ACCOUNT>:identity/*",
+        "arn:aws:ses:<REGION>:<ACCOUNT>:configuration-set/<CONFIGURATION_SET>"
+      ]
+    },
+    {
+      "Sid": "Domains",
+      "Effect": "Allow",
+      "Action": [
+        "ses:CreateEmailIdentity",
+        "ses:GetEmailIdentity",
+        "ses:DeleteEmailIdentity",
+        "ses:PutEmailIdentityMailFromAttributes"
+      ],
+      "Resource": "arn:aws:ses:<REGION>:<ACCOUNT>:identity/*"
+    },
+    {
+      "Sid": "Customers",
+      "Effect": "Allow",
+      "Action": [
+        "ses:CreateTenant",
+        "ses:GetTenant",
+        "ses:DeleteTenant",
+        "ses:CreateTenantResourceAssociation",
+        "ses:DeleteTenantResourceAssociation"
+      ],
+      "Resource": [
+        "arn:aws:ses:<REGION>:<ACCOUNT>:tenant/*",
+        "arn:aws:ses:<REGION>:<ACCOUNT>:identity/*",
+        "arn:aws:ses:<REGION>:<ACCOUNT>:configuration-set/<CONFIGURATION_SET>"
+      ]
+    },
+    {
+      "Sid": "Reports",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage"
+      ],
+      "Resource": "arn:aws:sqs:<REGION>:<ACCOUNT>:<QUEUE>"
+    }
+  ]
+}
