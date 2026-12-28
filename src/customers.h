@@ -39,7 +39,8 @@ enum class Admitted {
 };
 IC_Task<Admitted> admit(std::string canister);
 
-// What the manager before this one said counts no more: this one is asked soon
+// After a change of the manager: the new one is asked about everybody at their
+// next mail or look
 void other_manager();
 
 // Adds it by hand, or changes these two. Without a manager it is by hand from
