@@ -150,7 +150,8 @@ service : () -> {
   "remove_key" : (text) -> ();
   "set_settings" : (Settings) -> (); // in place of all present ones
   // Adds a mail server by hand, or changes these two. per_day 0: the limit
-  // follows the settings.
+  // follows the settings. One that the manager brought stays the manager's,
+  // unless no manager is set.
   "set_customer" : (principal, record { trusted : bool; per_day : nat64 }) -> ();
   // One of the manager's comes back with its next mail: stop that one instead
   "remove_customer" : (principal) -> ();
