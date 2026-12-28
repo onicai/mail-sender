@@ -9,6 +9,16 @@ onicai runs mail servers ([email-canister](https://github.com/onicai/email-canis
 
 The methods are in [src/mail-sender.did](src/mail-sender.did).
 
+## Who may send for a domain
+
+A mail server may send for a domain when all of these hold. The canister looks when the mail server asks, and each day.
+
+1. **It is a customer:** a controller added it with `set_customer`, or the manager says that it is one of our deployments. One that the manager gives up may not send, but stays in the list: a stop still holds when it comes back.
+2. **The domain names it:** `https://<domain>/.well-known/ic-smtp-canister-id` holds its id. All nodes of the network read the file and must agree. When it names another mail server, sending stops at once; when it is gone or can't be read, after 3 days.
+3. **The three DKIM records are there,** and Amazon found them.
+
+The other records are only advised. After 30 days without a reason to stay, the domain's place at Amazon is deleted. So never use the canister's account at Amazon for a domain that was set up there by hand and that a mail server also asks for.
+
 ## What it promises, and what it can't
 
 - **Our code sends a mail once.** After a timeout or an unclear answer of Amazon it never tries again, and no other mail leaves until a small question to Amazon is answered. When Amazon clearly refuses a mail for now, such as when it is too busy, the mail server hears "later" and may ask again.
@@ -23,9 +33,14 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 | `src/methods.cpp`    | The controllers' methods                                          |
 | `src/mails.cpp`      | `relaySend`, and what each answer of Amazon means                 |
 | `src/customers.cpp`  | Who may send, and how much                                        |
+| `src/domains.cpp`    | `relayDomain`, and the daily look at each domain                  |
+| `src/ses.cpp`        | A domain's and a customer's place at Amazon                       |
+| `src/site.cpp`       | The file on a domain that names its mail server                   |
+| `src/dns.cpp`        | DNS records, over HTTPS                                           |
 | `src/gate.cpp`       | When nothing may leave: the emergency stop, and trouble at Amazon |
 | `src/keys.cpp`       | The keys to Amazon. The only file that reads a secret             |
 | `src/aws.cpp`        | One signed request                                                |
+| `src/outcall.cpp`    | The one place that calls out over HTTPS                           |
 | `src/sigv4.cpp`      | Amazon's signature                                                |
 | `src/settings.cpp`   | What a controller can change, and the values at the start         |
 | `src/database.cpp`   | SQLite in stable memory                                           |
@@ -40,15 +55,13 @@ The methods are in [src/mail-sender.did](src/mail-sender.did).
 - The tests never call Amazon. `test/canister/fake_amazon.py` stands in, and the only keys are those of Amazon's published examples.
 - The log never has an address, a subject, a part of a mail or a key. `native/test_mails.cpp` and `test/test_secret.py` check it.
 
-**Not here yet:** how a customer's domain becomes ready. Until that is built, `relaySend` answers `later` for every mail.
-
 ## Installing
 
 Take the wasm of the `reproducible-build` job of `main`'s last run, and compare its SHA-256 with a build of your own (`make docker-build`). Only the build without the `dev_` methods is ever installed.
 
 1. Create the canister on the confidential subnet, with only our controllers, and leave the visibility of its log, status and snapshots at "controllers".
 2. Install the wasm. It takes no argument. Nothing can be sent yet.
-3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region and the configuration set at Amazon.
+3. Read `get_settings`, change what is needed and give the whole record to `set_settings`: the region, our account's number and the configuration set at Amazon, and the manager's id once it is there. Without the number and the configuration set no domain gets ready. After a change of the region or the number, every domain needs new DNS records. What the canister made at the old place stays there: delete those identities and tenants at Amazon by hand.
 4. Hand in the key: `scripts/hand-in-key.sh <canister id> <identity>`. It asks for the key at the keyboard, so that the secret is in no file, no command line and no history.
 5. Look at `status`.
 

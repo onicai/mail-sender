@@ -530,6 +530,12 @@ void test_mails(MockIC &mock_ic) {
          "(" + k_who +
              ", record { trusted = true; "
              "per_day = 100_000 })");
+    std::string s = CALL(test, get_settings, "()");
+    for (const auto &[empty, value] :
+         {std::pair<std::string, std::string>{"account = \"", "123456789012"},
+          {"configuration_set = \"", "customers"}})
+      s.insert(s.find(empty) + empty.size(), value);
+    CALL(test, set_settings, s);
     CALL(test, dev_domain, "(" + k_who + ", \"mail.example\", \"ready\")");
   }
   test_refused_at_once();

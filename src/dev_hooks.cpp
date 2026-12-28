@@ -5,9 +5,11 @@
 #include <string>
 
 #include "api.h"
-#include "aws.h"
 #include "database.h"
+#include "domains.h"
 #include "ic_api.h"
+#include "outcall.h"
+#include "ses.h"
 
 namespace {
 void require_controller(IC_API &ic_api) {
@@ -16,13 +18,13 @@ void require_controller(IC_API &ic_api) {
 }
 } // namespace
 
-// Where the tests' own server stands in for Amazon
+// Where the tests' own server stands in for Amazon and all others
 void dev_server() {
   IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
   require_controller(ic_api);
   std::string url;
   ic_api.from_wire(CandidTypeText{&url});
-  aws::set_test_server(url);
+  outcall::set_test_server(url);
   ic_api.to_wire();
 }
 
@@ -36,9 +38,21 @@ void dev_domain() {
   args.append(CandidTypeText{&name});
   args.append(CandidTypeText{&state});
   ic_api.from_wire(args);
-  database::run("INSERT OR REPLACE INTO domains(name, canister, state) "
-                "VALUES(?, ?, ?)",
-                name, canister, state);
+  const int64_t now = database::now();
+  // With no look before a year has gone by
+  database::run("INSERT OR REPLACE INTO domains(name, canister, state, "
+                "proved_ns, records_ns, alive_ns, next_ns, placed) "
+                "VALUES(?1, ?2, ?3, ?4, ?4, ?5, ?4, ?6)",
+                name, canister, state, now + 365 * database::k_day_ns, now,
+                ses::where());
+  ic_api.to_wire();
+}
+
+// The round that a timer starts, now
+void dev_work() {
+  IC_API ic_api(CanisterUpdate{std::string(__func__)}, false);
+  require_controller(ic_api);
+  domains::work();
   ic_api.to_wire();
 }
 

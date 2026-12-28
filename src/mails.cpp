@@ -1,5 +1,6 @@
 #include "mails.h"
 
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -7,12 +8,14 @@
 #include "aws.h"
 #include "customers.h"
 #include "database.h"
+#include "domains.h"
 #include "gate.h"
 #include "ic_api.h"
 #include "ic_async.h"
 #include "json.h"
 #include "keys.h"
 #include "names.h"
+#include "ses.h"
 #include "settings.h"
 
 using database::k_second_ns;
@@ -70,6 +73,23 @@ public:
   ~UnderWay() { --g_under_way; }
   UnderWay(const UnderWay &) = delete;
   UnderWay &operator=(const UnderWay &) = delete;
+};
+
+// The mails whose mail server the manager is asked about. They have no row yet,
+// and a second call may not hear "later" while the first one can still send.
+std::set<std::string> g_asking;
+
+class Asking {
+public:
+  explicit Asking(std::string key) : m_key(std::move(key)) {
+    g_asking.insert(m_key);
+  }
+  ~Asking() { g_asking.erase(m_key); }
+  Asking(const Asking &) = delete;
+  Asking &operator=(const Asking &) = delete;
+
+private:
+  std::string m_key;
 };
 
 CandidTypeRecord candid(Mail &mail, Attachment &attachment) {
@@ -220,6 +240,7 @@ std::string tags(const std::string &canister, int64_t id) {
   std::string out;
   const std::string set = settings::get().configuration_set;
   if (!set.empty()) out += ",\"ConfigurationSetName\":" + json::quote(set);
+  out += ",\"TenantName\":" + json::quote(canister);
   return out + R"(,"EmailTags":[{"Name":"mail","Value":")" +
          std::to_string(id) + R"("},{"Name":"deployment","Value":")" +
          canister + "\"}]}";
@@ -242,9 +263,7 @@ std::string why_later(const std::string &canister, const std::string &domain,
   if (!customer) return "This mail server may not send at the moment.";
   if (!customer->stopped.empty())
     return "Sending is paused for this mail server: " + customer->stopped;
-  if (database::number("SELECT COUNT(*) FROM domains WHERE name = ? AND "
-                       "canister = ? AND state = 'ready'",
-                       domain, canister) == 0)
+  if (!domains::ready(domain, canister))
     return "The domain is not ready for sending yet. The Admin page shows what "
            "is missing.";
   const uint64_t limit = customers::limit(*customer);
@@ -292,7 +311,7 @@ Status later(int64_t id, const std::string &reason) {
 }
 
 struct Verdict {
-  enum class Kind { Sent, Refused, Later, CloseGate, Doubt };
+  enum class Kind { Sent, Refused, Later, CloseGate, WhoIsPaused, Doubt };
   Kind kind;
   std::string reason; // for the person who wrote the mail
 };
@@ -300,11 +319,10 @@ struct Verdict {
 // Whether it is about our key or our account, and so the same for every mail
 bool closes_gate(const aws::Answer &answer) {
   for (const char *error :
-       {"SendingPausedException", "AccountSuspendedException",
-        "UnrecognizedClientException", "InvalidClientTokenId",
-        "InvalidSignatureException", "SignatureDoesNotMatch",
-        "IncompleteSignature", "ExpiredTokenException", "RequestExpired",
-        "OptInRequired"}) {
+       {"AccountSuspendedException", "UnrecognizedClientException",
+        "InvalidClientTokenId", "InvalidSignatureException",
+        "SignatureDoesNotMatch", "IncompleteSignature", "ExpiredTokenException",
+        "RequestExpired", "OptInRequired"}) {
     if (answer.error == error) return true;
   }
   return false;
@@ -333,6 +351,8 @@ Verdict judge(const aws::Answer &answer) {
       answer.error == "ValidationException")
     return {Kind::Refused, "The mail provider refused this mail: " +
                                names::cleaned(answer.message)};
+  if (answer.error == "SendingPausedException")
+    return {Kind::WhoIsPaused, k_not_now};
   if (closes_gate(answer)) return {Kind::CloseGate, k_not_now};
   // Something about this mail that we don't know: the others go on
   const std::string what =
@@ -359,9 +379,22 @@ IC_Async relay_send_async() {
     reply(ic_api, *before);
     co_return;
   }
-  if (!customers::find(canister)) {
+  const std::string key = canister + "/" + mail.outbox_id;
+  if (g_asking.contains(key)) {
+    reply(ic_api, {"sending", ""});
+    co_return;
+  }
+  const Asking asking(key);
+  const int64_t began = now();
+  const customers::Admitted admitted = co_await customers::admit(canister);
+  if (admitted == customers::Admitted::No) {
     reply(ic_api, {"rejected", "This mail server is not one of those that may "
                                "send this way."});
+    co_return;
+  }
+  if (admitted == customers::Admitted::Unclear) {
+    reply(ic_api, {"later", "It is not clear yet whether this mail server may "
+                            "send this way."});
     co_return;
   }
   if (mail.people) customers::set_people(canister, *mail.people);
@@ -377,7 +410,11 @@ IC_Async relay_send_async() {
   const std::string outbox_id = mail.outbox_id;
   mail = {}; // the rest is in the body
 
-  std::string reason = why_later(canister, domain, recipients);
+  // After a slow answer of the manager the mail server may not wait any more
+  std::string reason = now() - began > k_slow_question_ns
+                           ? "It took too long to ask whether this mail server "
+                             "may send this way."
+                           : why_later(canister, domain, recipients);
   if (reason.empty() && !gate::closed().empty() && !gate::ask_due())
     reason = k_not_now;
   if (!reason.empty()) {
@@ -394,7 +431,6 @@ IC_Async relay_send_async() {
   const UnderWay counted;
 
   if (!gate::closed().empty()) {
-    const int64_t began = now();
     const std::string closed = co_await gate::ask("");
     if (!closed.empty() || now() - began > k_slow_question_ns) {
       reply(ic_api, later(id, k_not_now));
@@ -402,8 +438,14 @@ IC_Async relay_send_async() {
     }
     // What a controller stopped meanwhile stays stopped
     const std::optional<Customer> customer = customers::find(canister);
-    if (!gate::stopped().empty() || !customer || !customer->stopped.empty()) {
+    if (!gate::stopped().empty() || !customer || !customer->stopped.empty() ||
+        customers::dropped(*customer)) {
       reply(ic_api, later(id, "Sending is paused at the moment."));
+      co_return;
+    }
+    // The domain can name another mail server by now
+    if (!domains::ready(domain, canister)) {
+      reply(ic_api, later(id, k_not_now));
       co_return;
     }
     // A controller or Amazon can have set a lower limit. This mail is counted
@@ -429,10 +471,28 @@ IC_Async relay_send_async() {
   request.max_response_bytes = 32'768;
   const std::string signer = keys::in_use();
   const std::optional<int64_t> serial = keys::serial(signer);
+  const std::string where = ses::where();
   // The one and only time that this mail goes out
   const aws::Answer answer = co_await aws::call(std::move(request));
 
-  const Verdict verdict = judge(answer);
+  Verdict verdict = judge(answer);
+  if (verdict.kind == Verdict::Kind::WhoIsPaused) {
+    // Amazon pauses one tenant, a configuration set or the whole account, in
+    // the same words
+    const std::optional<bool> only_this = co_await ses::tenant_paused(canister);
+    verdict.kind = Verdict::Kind::CloseGate;
+    if (ses::where() != where) {
+      // An answer of a region or account that we left stops nobody
+      verdict.kind = Verdict::Kind::Later;
+    } else if (only_this.value_or(false)) {
+      verdict.kind = Verdict::Kind::Later;
+      const std::optional<Customer> customer = customers::find(canister);
+      if (customer && customer->stopped.empty()) {
+        customers::stop(canister, "the mail provider paused it");
+        database::log(canister + " is stopped: Amazon paused it");
+      }
+    }
+  }
   switch (verdict.kind) {
   case Verdict::Kind::Sent:
     end(id, "sent", "");
@@ -448,6 +508,7 @@ IC_Async relay_send_async() {
       gate::close("HTTP " + std::to_string(answer.status) + " " + answer.error);
     [[fallthrough]];
   case Verdict::Kind::Later:
+  case Verdict::Kind::WhoIsPaused:
     reply(ic_api, answer.kind == aws::Answer::Kind::NotMade
                       ? later(id, verdict.reason)
                       : in_vain(id, verdict.reason));

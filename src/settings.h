@@ -10,7 +10,11 @@
 
 struct Settings {
   std::string region{"us-east-2"};
-  std::string configuration_set; // at Amazon; mail has no reports without it
+  std::string account;           // ours at Amazon, 12 digits
+  std::string configuration_set; // at Amazon; nothing is sent without it
+  // The canister that knows which mail servers are ours. Without it only those
+  // that a controller added may send.
+  std::string manager;
 
   // How many recipients a customer may write to in 24 hours: base, and
   // per_person for each person on their mail server, but never more than most.
