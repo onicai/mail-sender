@@ -88,11 +88,11 @@ class Setup:
     def start(self, wasms: Path) -> None:
         project = self.folder / "icp.yaml"
         if project.is_file() and project.read_text(encoding="utf-8") == PROJECT:
-            # An earlier run, and perhaps its network
-            try:
-                self.stop()
-            except RuntimeError:
-                pass
+            if self.runs():
+                raise RuntimeError(
+                    f"A smoke test still runs in {self.folder}. End it, or stop what "
+                    f'is left of it with: cd "{self.folder}" && icp network stop'
+                )
             shutil.rmtree(self.folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         for name in WASMS:
@@ -107,7 +107,15 @@ class Setup:
                 *("identity", "new", self.identity, "--storage", "plaintext"),
                 local=False,
             )
+        print("Starting the local network and the canisters", flush=True)
         self.icp("network", "start", "-d", local=False)
+
+    def runs(self) -> bool:
+        try:
+            self.icp("network", "status", local=False)
+        except RuntimeError:
+            return False
+        return True
 
     def stop(self) -> None:
         self.icp("network", "stop", local=False)
@@ -331,10 +339,13 @@ def main(arguments: Optional[List[str]] = None) -> int:
         print(f"Not in {options.wasms}: {', '.join(missing)}")
         return 1
     setup = Setup(options.folder.resolve(), options.identity)
+    try:
+        setup.start(options.wasms)
+    except RuntimeError as problem:
+        print(problem)
+        return 1
     mock = Mock()
     mock.start()
-    print("Starting the local network and the canisters", flush=True)
-    setup.start(options.wasms)
     try:
         setup.install()
         setup.connect(mock)
