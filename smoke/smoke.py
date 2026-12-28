@@ -100,6 +100,7 @@ class Setup:
         self.quick = (wasms / TEST_SERVER).is_file()
         server = TEST_SERVER if self.quick else REAL_SERVER
         shutil.copyfile(wasms / server, self.folder / "mail-server.wasm")
+        print(f"The mail server is {server}")
         (self.folder / "icp.yaml").write_text(PROJECT, encoding="utf-8")
         if self.identity not in self.icp("identity", "list", local=False).split():
             # A key for a local network only
@@ -113,8 +114,10 @@ class Setup:
     def runs(self) -> bool:
         try:
             self.icp("network", "status", local=False)
-        except RuntimeError:
-            return False
+        except RuntimeError as problem:
+            if "is not running" in str(problem):
+                return False
+            raise
         return True
 
     def stop(self) -> None:
@@ -339,13 +342,14 @@ def main(arguments: Optional[List[str]] = None) -> int:
         print(f"Not in {options.wasms}: {', '.join(missing)}")
         return 1
     setup = Setup(options.folder.resolve(), options.identity)
+    mock = Mock()
+    mock.start()
     try:
         setup.start(options.wasms)
     except RuntimeError as problem:
         print(problem)
+        mock.close()
         return 1
-    mock = Mock()
-    mock.start()
     try:
         setup.install()
         setup.connect(mock)

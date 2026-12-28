@@ -95,7 +95,7 @@ make mock-aws MOCK_ARGS="--mail-server <canister id of the mail server>"
 A real mail server ([email-canister](https://github.com/onicai/email-canister)) and its webmail send through this canister to the mock, all on a local network. Put three files from CI's runs in one folder:
 
 - `mail-sender-test.wasm`, from this repository's artifact `mail-sender-test` (kept for 14 days);
-- `webmail.wasm` and the mail server, from email-canister. Its artifact `build`, on `main`, has the real mail server, `email-canister.wasm`. After a "later" it waits 10 minutes or more. Its artifact `email-canister-test-wasms` (kept for 3 days) has `email-canister-test.wasm`, which waits seconds.
+- `webmail.wasm` and the mail server, from email-canister. Its artifact `build`, on `main`, has the real mail server, `email-canister.wasm`. After a "later" it waits 10 minutes or more, so `make smoke-check` takes about half an hour with it. It also looks up `shop.example` on the internet, but changes nothing there. Its artifact `email-canister-test-wasms` (kept for 3 days) has `email-canister-test.wasm`, which waits seconds.
 
 ```bash
 make smoke WASMS=<folder>
