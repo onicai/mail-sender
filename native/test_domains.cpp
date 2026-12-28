@@ -454,6 +454,15 @@ void test_somebody_elses() {
     expect(test, send(test, FIRST), "variant { sent }");
   }
   {
+    const std::string test = "its own look finds the mistake";
+    g_world.files[NAME] = STRANGER;
+    is(test, look(test, FIRST), "website");
+    g_world.files[NAME] = FIRST;
+    later(test, 3700);
+    CALL(test, dev_work, "()");
+    expect(test, send(test, FIRST), "variant { sent }");
+  }
+  {
     const std::string test = "the old mail server does not come back by itself";
     g_world.files[NAME] = SECOND;
     g_world.verified.clear();
@@ -811,7 +820,8 @@ void test_the_manager(MockIC &mock_ic) {
     mock_ic.drain();
     expect(test, heard(test, call), "not clear yet");
     mock_ic.set_auto_drain(true);
-    expect(test, CALL(test, customers_list, "()"), "dropped = true");
+    expect(test, native::call(test, customers_list, "customers", "()"),
+           "dropped = true");
     set(test, "manager", MANAGER);
   }
   {
