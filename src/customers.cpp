@@ -37,7 +37,8 @@ const int64_t k_hour_ns = 3600 * database::k_second_ns;
 const int64_t k_check_ns = database::k_day_ns;
 const int64_t k_patience_ns = 3 * database::k_day_ns;
 // A mail waits for it, and "later" has to come within a minute
-const uint32_t k_wait_seconds = 20;
+// Clearly less than what is too slow for a mail that waits, in mails.cpp
+const uint32_t k_wait_seconds = 10;
 
 // Whom the manager does not know, and until when we don't ask again
 std::map<std::string, int64_t> g_strangers;
@@ -52,11 +53,14 @@ int g_questions = 0;
 const int k_most_questions = 50;
 
 // Answers can come in another order than the questions: when the question of
-// the last answer was asked. Only for those with an open question.
+// the last answer was asked, with a number, as several can have the same time.
+// Only for those with an open question.
+using When = std::pair<int64_t, uint64_t>;
 struct Open {
   int questions = 0;
-  int64_t answered_ns = 0;
+  When answered;
 };
+uint64_t g_number = 0;
 std::map<std::string, Open> g_open;
 
 class Asked {
@@ -128,7 +132,7 @@ IC_Task<Admitted> admit(std::string canister) {
   // the manager
   if (g_questions >= k_most_questions) co_return without_manager(c);
   const Asked counted(canister);
-  const int64_t asked_ns = database::now();
+  const When asked{database::now(), ++g_number};
   const std::optional<bool> known = co_await manager_knows(manager, canister);
   c = find(canister); // a controller or a second call can have changed it
   if (c && c->by_hand) co_return Admitted::Yes;
@@ -139,11 +143,11 @@ IC_Task<Admitted> admit(std::string canister) {
     g_silent_until = now + k_silence_ns;
     co_return without_manager(c);
   }
-  int64_t &answered = g_open[canister].answered_ns;
+  When &answered = g_open[canister].answered;
   // The answer to a later question holds
-  if (asked_ns < answered)
+  if (asked < answered)
     co_return c && !dropped(*c) ? Admitted::Yes : Admitted::No;
-  answered = asked_ns;
+  answered = asked;
   if (*known) {
     if (!c) database::log(canister + " is new, by the manager");
     database::run("INSERT INTO customers(canister, since_ns, trusted, per_day, "
@@ -165,7 +169,8 @@ IC_Task<Admitted> admit(std::string canister) {
 }
 
 bool dropped(const Customer &customer) {
-  return !customer.by_hand && customer.checked_ns == 0;
+  return !customer.by_hand &&
+         (customer.checked_ns == 0 || settings::get().manager.empty());
 }
 
 std::optional<Customer> find(const std::string &canister) {
